@@ -1,0 +1,21 @@
+{
+  "description": "小泥猪微信小游戏",
+  "compileType": "game",
+  "appid": "touristappid",
+  "projectname": "small_dirty_pig",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": false,
+    "minified": true
+  },
+  "packOptions": {
+    "ignore": [
+      { "type": "file", "value": "README.md" },
+      { "type": "file", "value": ".gitignore" },
+      { "type": "folder", "value": "tools" }
+    ],
+    "include": []
+  }
+}
