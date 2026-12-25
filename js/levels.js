@@ -178,5 +178,5 @@ const MAIN=ROWS.length; // 从这个编号开始是高手关
 const lvName=i=>i<MAIN?`第 ${i+1} 关`:`高手关 ${LV[i].name}`;
 const BIG=[90,62]; // 最后阶段每个泥潭至少这么大
 const NAP=88; // 睡着的农夫能听到多远
-const RAGE=.95,R=30,VMAX=265,VEASY=300; // 小猪速度：高手关 / 闯关模式
+const RAGE=.9,R=30,VMAX=265,VEASY=300; // 小猪速度：高手关 / 闯关模式
 module.exports={LV,CH,TEACH,MAIN,lvName,ASSIST,BIG,NAP,RAGE,R,VMAX,VEASY};
