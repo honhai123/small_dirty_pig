@@ -105,9 +105,23 @@ function mischief(s,x,y){S.mis++;say(s,x,y,'#ffd94a',26);sfx.giggle();S.pig.face
 function blind(f){ // 猪藏进落叶堆或草丛：农夫找不到，正在瞄准的也会作罢
  if(!S.hid)return;f.mem=0;if(f.s==='wind'&&!f.locked){f.s='walk';f.t=1.4;learned('leaf');mischief('咦，猪呢？',f.x,f.y-96)}else if(f.s==='walk')f.t=max(f.t,.7);
 }
+const WADE=.45; // 农夫穿着水靴，能蹚过泥潭，但在泥里只能慢慢走
+function stride(dt,f,vx,vy){ // 农夫走路：遇到草垛从旁边绕过去，泥潭直接蹚
+ const run=f.s==='act'&&f.atk==='charge',ox=f.x,oy=f.y;f.wade=!!inPool(f.x,f.y,.9);if(f.wade&&!run){vx*=WADE;vy*=WADE}
+ const v=hypot(vx,vy);f.turn=max(0,(f.turn||0)-dt);
+ if(!run&&v>1)for(const h of S.hay){if(!solid(h))continue;const dx=f.x-h.x,dy=f.y-h.y,e=hypot(dx,dy)||1;if(e>h.r+26||vx*dx+vy*dy>=0)continue;
+  if(!f.turn||f.by!==h)f.side=vy*dx>=vx*dy?1:-1;f.by=h;f.turn=.5; // 选定一边就绕到底，不来回犹豫
+  vx=-dy/e*v*f.side;vy=dx/e*v*f.side;break}
+ let x=f.x+vx*dt,y=f.y+vy*dt;
+ for(const h of S.hay){if(!solid(h))continue;const q=h.r+22,e=hypot(x-h.x,y-h.y)||1;if(e<q){x=h.x+(x-h.x)/e*q;y=h.y+(y-h.y)/e*q}}
+ for(const o of S.fs)if(o!==f){const e=hypot(x-o.x,y-o.y)||1;if(e<56&&!run){x=o.x+(x-o.x)/e*56;y=o.y+(y-o.y)/e*56}}
+ f.x=clamp(x,30,W-30);f.y=clamp(y,T+24,B);
+ const go=min(hypot(f.x-ox,f.y-oy),v*dt);f.walk+=go;
+ if(!run&&f.turn&&go<v*dt*.3){f.jam=(f.jam||0)+dt;if(f.jam>.25){f.jam=0;f.side*=-1;f.turn=1}}else f.jam=0; // 这边被墙或人堵住，换另一边
+}
 function chaseHat(dt,f){ // 大风吹跑帽子，追帽子的时候顾不上喷水
  f.t-=dt;f.jet=null;const w=wind();f.hx=clamp(f.hx+(w.on?w.dir*(70+40*sin(S.t*3+f.j)):0)*dt,26,W-26);f.hy=clamp(f.hy+sin(S.t*2.3+f.j)*46*dt,T+40,B-6);
- const d=hypot(f.hx-f.x,f.hy-f.y)||1;f.dir=f.hx<f.x?-1:1;f.a=atan2(f.hy-f.y,f.hx-f.x);if(d>16){const v=min(d*3,112);f.x+=(f.hx-f.x)/d*v*dt;f.y+=(f.hy-f.y)/d*v*dt;f.walk+=v*dt}
+ const d=hypot(f.hx-f.x,f.hy-f.y)||1;f.dir=f.hx<f.x?-1:1;f.a=atan2(f.hy-f.y,f.hx-f.x);if(d>16){const v=min(d*3,112);stride(dt,f,(f.hx-f.x)/d*v,(f.hy-f.y)/d*v)}
  if(f.t<=0&&d<34||f.t<-3){f.s='walk';f.t=1.3}
 }
 function stepNap(dt,f){ // 睡着的农夫：在圈里待久了才会醒，喷一次水又睡着
@@ -119,30 +133,24 @@ function stepNap(dt,f){ // 睡着的农夫：在圈里待久了才会醒，喷�
 function stepFarmer(dt,f){
  const p=S.pig,L=S.L,Q=S.part?{...L,...L.rage}:L,bx=p.x,by=p.y-14,d=hypot(p.x-f.x,p.y-f.y)||1;
  f.t-=dt;f.jet=null;if(S.part)f.look=f.a,f.mem=1;f.mudT=max(0,f.mudT-dt);
- const move=(vx,vy,avoid)=>{
-  let x=f.x+vx*dt,y=f.y+vy*dt;
-  if(avoid)for(const q of S.pools)if(q.on&&!q.dry){const ex=(x-q.x)/(q.rx*poolR(q)+14),ey=(y-q.y)/(q.ry*poolR(q)+10),e=hypot(ex,ey);if(e<1&&e>.01){x=lerp(x,q.x+(x-q.x)/e,.25);y=lerp(y,q.y+(y-q.y)/e,.25)}}
-  for(const h of S.hay){if(!solid(h))continue;const q=h.r+22,e=hypot(x-h.x,y-h.y)||1;if(e<q){x=h.x+(x-h.x)/e*q;y=h.y+(y-h.y)/e*q}}
-  for(const o of S.fs)if(o!==f){const e=hypot(x-o.x,y-o.y)||1;if(e<56&&f.atk!=='charge'){x=o.x+(x-o.x)/e*56;y=o.y+(y-o.y)/e*56}}
-  f.x=clamp(x,30,W-30);f.y=clamp(y,T+24,B);f.walk+=hypot(vx,vy)*dt;
- };
+ const move=(vx,vy)=>stride(dt,f,vx,vy);
  const track=()=>{const l=Q.lead;f.a=atan2(by+p.vy*l-(f.y-24),bx+p.vx*l-f.x);f.dir=cos(f.a)<0?-1:1};
  if(S.L.night&&!S.part){ // 黑夜关：只有照到或听到才会攻击
   const an=atan2(p.y-f.y,p.x-f.x),df=atan2(sin(an-f.look),cos(an-f.look));
   if(!S.hid&&(d<62||(d<250&&abs(df)<.47&&reach(f.x,f.y-18,an,d)>d-24))){if(f.mem<=0){say('谁在那儿！',f.x,f.y-104,'#ffd94a',24);sfx.warn()}f.mem=2.8}
   if(f.mem>0){f.mem-=dt;if(f.mem<=0&&f.s!=='slip'){mischief('咦，猪呢？',f.x,f.y-100)}f.look+=df*min(1,dt*7)}
   else if(f.s==='walk'||f.s==='cool'){
-   if(!f.wp||hypot(f.wp[0]-f.x,f.wp[1]-f.y)<30||(f.wt-=dt)<0){const q=pick(S.pools);f.wp=area(q.x+(q.x<200?95:-95),q.y+rnd()*60-30);f.wt=5}
+   if(!f.wp||hypot(f.wp[0]-f.x,f.wp[1]-f.y)<30||(f.wt-=dt)<0){for(let i=0;i<8;i++){const q=pick(S.pools),a=rnd()*TAU;f.wp=area(q.x+cos(a)*95,q.y+sin(a)*75);if(hypot(f.wp[0]-f.x,f.wp[1]-f.y)>110)break}for(const h of S.hay){const e=hypot(f.wp[0]-h.x,f.wp[1]-h.y)||1,r=h.r+30;if(solid(h)&&e<r)f.wp=area(h.x+(f.wp[0]-h.x)/e*r,h.y+(f.wp[1]-h.y)/e*r)}f.wt=5}
    const wa=atan2(f.wp[1]-f.y,f.wp[0]-f.x),hear=p.roll>.5&&d<205&&!S.hid,flip=L.hard&&(f.fl=(f.fl??5)-dt)<.0,g=hear||flip?an:wa+sin(S.t*1.5)*.75,k=atan2(sin(g-f.look),cos(g-f.look));
    if(f.fl<.55&&!f.sus){f.sus=1;say('嗯？',f.x,f.y-104,'#ffd94a',30);sfx.lock()}if(f.fl<-.7){f.fl=4+rnd()*3;f.sus=0}
-   f.look+=k*min(1,dt*(flip?9:hear?1.8:2.6));f.a=f.look;f.dir=cos(f.look)<0?-1:1;move(cos(wa)*(flip||f.sus?0:88),sin(wa)*(flip||f.sus?0:88),true);f.t=max(f.t,.35);return}
+   f.look+=k*min(1,dt*(flip?9:hear?1.8:2.6));f.a=f.look;f.dir=cos(f.look)<0?-1:1;move(cos(wa)*(flip||f.sus?0:88),sin(wa)*(flip||f.sus?0:88));f.t=max(f.t,.35);return}
  }
  if(f.s==='walk'||f.s==='cool'){
   f.dir=p.x<f.x?-1:1;f.a=atan2(by-(f.y-24),bx-f.x);
   const k=d>Q.pref+15?1:d<Q.pref-35?-.7:0,side=sin(S.t*.6)*.6;
-  const v=Q.speed*(f.s==='cool'?.55:1);move(((p.x-f.x)/d*k-(p.y-f.y)/d*side)*v,((p.y-f.y)/d*k+(p.x-f.x)/d*side)*v,true);
+  const v=Q.speed*(f.s==='cool'?.55:1);move(((p.x-f.x)/d*k-(p.y-f.y)/d*side)*v,((p.y-f.y)/d*k+(p.x-f.x)/d*side)*v);
   if(f.t<=0&&d<Q.len*1.15){
-   f.s='wind';f.atk=Q.atks[f.n++%Q.atks.length];if(f.atk==='sweep'&&d>190)f.atk='jet';
+   f.s='wind';f.atk=Q.atks[f.n++%Q.atks.length];if(f.atk==='sweep'&&d>190||f.atk==='charge'&&inPool(f.x,f.y,.9))f.atk='jet';
    f.t=Q.wind*(f.atk==='sweep'?1.15:1);f.w=f.t;f.locked=false;f.near=999;f.hit=false;f.sd=rnd()<.5?-1:1;track();sfx.warn();
    if(f.atk==='charge'&&!S.tipC&&!S.L.hard){S.tipC=1;S.tip=['他要扑过来！引他踩进泥潭会滑倒',3]}
   }
@@ -159,7 +167,7 @@ function stepFarmer(dt,f){
    if(S.dog&&S.dog.s==='run'&&segD(S.dog.x,S.dog.y-12,x,y,f.a,l)<24)daze(S.dog,'狗狗被喷懵了');
    if(rnd()<.7)drops(x+cos(f.a)*l,y+sin(f.a)*l+8,'#bfeeff',2,80);
   }else if(f.atk==='charge'){
-   const ox=f.x,oy=f.y,v=S.L.cv;f.dir=cos(f.a0)<0?-1:1;move(cos(f.a0)*v,sin(f.a0)*v,false);
+   const ox=f.x,oy=f.y,v=S.L.cv;f.dir=cos(f.a0)<0?-1:1;move(cos(f.a0)*v,sin(f.a0)*v);
    const e=hypot(p.x-f.x,p.y-f.y);f.near=min(f.near,e);
    if(e<40&&!f.hit){sfx.splash();wash(.25,f.a0,true,f);say('抓住你了！',f.x,f.y-90)}
    const q=inPool(f.x,f.y,.85),h=S.hay.find(h=>solid(h)&&hypot(f.x-h.x,f.y-h.y)<h.r+25&&(h.x-f.x)*cos(f.a0)+(h.y-f.y)*sin(f.a0)>h.r*.7);
@@ -396,13 +404,15 @@ function drawPig(c,p,o={}){ // p: {m,d}; 中心在原点，半径 R
 function hat(c,dark){el(c,1,-82,28,7.5,'#c98f2c');el(c,1,-84,28,7,'#f2c14e');rr(c,-13,-101,28,18,[12,12,3,3],'#f7cf69');c.fillStyle=dark?'#2b1a12':'#d8362a';c.fillRect(-13,-90,28,5)}
 function drawFarmer(c,f){
  const hell=f.k!=='old'&&f.k!=='santa',boss=f.k==='hell',santa=f.k==='santa',rage=!!mad()&&!f.nap,m=f.mudT>0,skin=rage?'#ef5a43':hell?'#eba27a':'#f2bd95',shirt=m?'#7a4b2a':boss||santa?'#d8362a':hell?'#3f9a6b':'#f4efe0',ov=m?'#54301a':boss?'#263c68':santa?'#b3241c':hell?'#8a5a34':'#4f7fb5',st=sin(f.walk*.16);
- c.save();c.translate(f.x,f.y);el(c,0,2,26,8,'rgba(42,90,32,.333)');
+ const wade=f.s!=='slip'&&inPool(f.x,f.y,.9);
+ c.save();c.translate(f.x,f.y+(wade?7:0));if(!wade)el(c,0,2,26,8,'rgba(42,90,32,.333)');
  if(f.s==='slip'){c.translate(0,-10);c.rotate(-1.45*f.dir)}
  const wd=f.s==='wind',k=boss?1.12:1;if(wd&&f.atk==='charge')c.translate(sin(S.t*50)*2,0);
  c.scale(f.dir*k,k*(wd?1-.06*sin(PI*min(1,1-f.t/f.w)):1));
  const run=f.s==='slip'?sin(S.t*22):st;
  // 腿
- for(const s of[-1,1]){const l=max(0,run*s)*6;rr(c,s*8-6,-22-l,12,16,3,ov);rr(c,s*8-7,-9-l,17,10,[5,6,3,3],hell?'#2a2320':'#7a4a26')}
+ for(const s of[-1,1]){const l=max(0,run*s)*6-(wade?5:0);rr(c,s*8-6,-22-l,12,16,3,ov);rr(c,s*8-7,-9-l,17,10,[5,6,3,3],hell?'#2a2320':'#7a4a26')}
+ if(wade){const r=1+.08*sin(f.walk*.16);el(c,0,1,23*r,6.5*r,'#7d5030');el(c,0,2,20*r,6*r,'#5a3419')}
  if(boss||f.j){rr(c,-27,-60,15,34,6,'#4db8f0');rr(c,-27,-60,6,34,[6,0,0,6],'#8fdcff');c.fillStyle='#8b99a3';c.fillRect(-27,-48,15,4)}
  rr(c,-17,-56,34,38,11,shirt);rr(c,-15,-42,30,24,[4,4,9,9],ov);c.fillStyle=ov;c.fillRect(-12,-56,6,16);c.fillRect(6,-56,6,16);el(c,-9,-41,2.4,2.4,'#ffd94a');el(c,9,-41,2.4,2.4,'#ffd94a');
  c.fillStyle='rgba(0,0,0,.094)';c.beginPath();box(c,-17,-56,9,38,[11,0,0,11]);c.fill();
