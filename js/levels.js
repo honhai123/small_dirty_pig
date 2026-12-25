@@ -1,43 +1,158 @@
-const {min,max}=require('./util');
+const {min,max,hypot}=require('./util');
 
-// ---------- 关卡表：每关的场景、机关和农夫都在这里（时间单位秒，距离单位约等于手机像素） ----------
-// wind 预备时间 / lock 锁定后留给玩家躲的时间 / cool 两次攻击的间隔 / lead 预判 / wash 冲掉泥的速度 / gain 沾泥速度
+// ========== 关卡表 ==========
+// 0 到 59 是闯关模式（6 章，每章 10 关，第 1 关是教学），60 到 69 是高手关。
+// 时间单位秒，距离单位约等于手机像素；位置写成 [x, y]，x 是 0~400，y 是场地高度的比例 0~1。
+//
+// 农夫参数：speed 走路速度 / wind 预备时间 / lock 锁定后留给玩家躲的时间 / cool 两次攻击的间隔 / len 水柱长度
+//          lead 预判 / wash 冲掉泥的速度 / atks 攻击顺序（jet 直射 charge 扑人 sweep 横扫 lob 抛水球）
+// 其他：gain 沾泥速度 / drain 泥潭能滚多久 / hp 最后一步能被冲几次 / hard 高手关规则（一次都不能被冲）
+const RG={wind:.9,lock:.5,cool:1,speed:85,dist:520,atks:['jet']};
 const BASE={fs:['uncle'],speed:70,pref:138,wind:.95,lock:.42,cool:1.4,first:2.4,len:260,lead:.08,wash:2,gain:.0068,cv:290,drain:1300,atks:['jet','jet','charge'],
  pools:[[100,.26,66,45],[300,.53,68,46],[112,.83,70,47]],obs:[[296,.25,'hay'],[196,.655,'hay']]};
-const lvName=i=>i===10?'教学关':i<10?`第${i+1}关 ${LV[i].name}`:`高手关 ${LV[i].name}`,BUTT=.5,ASSIST=.3,RG={wind:.9,lock:.5,cool:1,speed:85,dist:520,atks:['jet']};
-const LV=[
- {name:'农家小院',s:'小院',c:'#5fae3f',theme:'farm',tip:'躲开打瞌睡的老大爷',fs:['old'],speed:48,wind:1.15,lock:.6,cool:2.1,first:3.2,len:230,lead:0,wash:1.5,gain:.0062,cv:250,drain:1700,rage:{wind:1.3,lock:.75,cool:1.9,speed:50,dist:300}},
- {name:'草垛场',s:'草垛',c:'#d99a1e',theme:'autumn',py:.33,tip:'引农夫撞草垛，但草垛会被撞散',speed:62,wind:1.02,lock:.5,cool:1.6,atks:['charge','jet','charge'],
-  pools:[[92,.3,62,43],[304,.44,64,44],[110,.82,66,45]],obs:[[205,.2,'hay'],[196,.46,'hay'],[330,.68,'hay'],[214,.72,'hay']],rage:{wind:1.1,lock:.62,cool:1.4,speed:62,dist:380,atks:['jet','charge']}},
- {name:'洒水菜园',s:'菜园',c:'#2f9a6b',theme:'garden',py:.58,tip:'洒水器会转圈，看准空档再过去',speed:62,wind:1.05,lock:.5,cool:1.9,spr:[[196,.42,0],[214,.8,3]],
-  pools:[[96,.27,64,44],[306,.56,64,44],[106,.68,64,44]],obs:[[300,.24,'hay']],rage:{wind:1.1,lock:.6,cool:1.5,speed:66,dist:400}},
- {name:'大黄狗',s:'狗狗',c:'#c9713a',theme:'yard',tip:'大黄狗会把你舔干净，快跑！',dog:1,speed:72,cool:1.5,atks:['jet','lob','charge'],obs:[[296,.25,'hay'],[190,.69,'hay']],rage:{...RG,wind:.94,lock:.5,cool:1,dist:640,atks:['jet','lob']}},
- {name:'大晒场',s:'烈日',c:'#ef8a1d',theme:'sun',py:.37,tip:'太阳会晒掉身上的泥，别离开泥潭太久',sun:.016,speed:76,gain:.0075,drain:1500,atks:['jet','charge','jet','sweep'],
-  pools:[[84,.24,56,40],[312,.36,58,40],[92,.62,58,40],[300,.85,60,42]],obs:[[200,.5,'hay']],rage:{...RG,dist:440,wind:1.02,lock:.56,cool:1.2}},
- {name:'雷雨天',s:'雷雨',c:'#4b7f95',theme:'rain',tip:'下雨会冲掉泥，快躲到大树下',rain:1,speed:80,wind:.9,lock:.4,cool:1.3,gain:.0078,atks:['jet','sweep','charge'],
+
+// ---------- 闯关模式 ----------
+// 场地布局：p 泥潭，o 草垛（雨雪天会变成树），py 小猪出生点。关卡里写 '-3' 表示第 3 种布局左右翻转
+const MAP=[
+ {p:[[200,.6]],o:[[70,.3],[330,.88]],py:.25},
+ {p:[[100,.28],[300,.76]],o:[[200,.53]],py:.35},
+ {p:[[100,.22],[300,.5],[100,.78]],o:[[290,.2]],py:.36},
+ {p:[[200,.28],[200,.8]],o:[[70,.55],[330,.55]],py:.54},
+ {p:[[92,.5],[308,.5]],o:[[200,.62],[200,.22]],py:.42},
+ {p:[[200,.52]],o:[[75,.3],[325,.3],[75,.78],[325,.78]],py:.25},
+ {p:[[92,.78],[308,.78]],o:[[200,.7],[200,.3]],py:.5},
+ {p:[[100,.3],[300,.3]],o:[[200,.55],[80,.7],[320,.7]],py:.42},
+ {p:[[200,.8]],o:[[110,.45],[200,.45],[290,.45]],py:.25},
+ {p:[[95,.25],[305,.42],[180,.82]],o:[[80,.55]],py:.48},
+ {p:[[305,.7],[105,.38]],o:[[200,.78],[260,.25]],py:.52}
+];
+const CH=[ // 章节
+ {name:'农家小院',c:'#5fae3f'},{name:'洒水菜园',c:'#2f9a6b'},{name:'狗狗晒场',c:'#d9801e'},
+ {name:'雨雪天气',c:'#4b86b5'},{name:'黑夜偷泥',c:'#27356e'},{name:'大闹农场',c:'#b8402f'},{name:'高手关',c:'#5c0f0c'}
+];
+// 每行一关：[场景, 布局, 机关, 开场提示]
+// 机关：nap 睡着的农夫 / fs 醒着的农夫 / spr 洒水器 / dog 狗 / sun 晒泥 / rain 下雨 / ice 打滑 / night 黑夜 / boss 章末关
+const ROWS=[
+ ['farm',0,{tut:1},'学会滚泥、躲水和滚满全身'],
+ ['farm',1,{},'今天没人管，随便滚'],
+ ['farm',2,{nap:1},'农夫睡着了，别在圈里待太久'],
+ ['farm',3,{fs:['old']},'水管鼓起来，就是要喷水了'],
+ ['autumn',4,{},'找找三个苹果藏在哪'],
+ ['autumn',5,{nap:2},'绕开睡觉的农夫'],
+ ['autumn',7,{fs:['old'],atks:['charge']},'他会扑过来，引他撞草垛'],
+ ['farm',-2,{nap:2},'轻手轻脚，滚完就跑'],
+ ['farm',6,{fs:['uncle']},'换了个农夫，也不算凶'],
+ ['autumn',9,{fs:['uncle'],boss:1},'章末关：最后农夫会发火'],
+
+ ['garden',1,{spr:1},'洒水器会转圈，等水停了再过去'],
+ ['garden',5,{spr:2},'黄灯亮了就要洒水'],
+ ['garden',2,{spr:1,nap:1},'别吵醒他，也别淋湿'],
+ ['garden',-1,{fs:['old']},'躲在草垛后面，水冲不到'],
+ ['garden',0,{spr:2},'看准空档，慢慢来'],
+ ['garden',7,{nap:3},'三个都睡着了，嘘'],
+ ['garden',3,{spr:1,fs:['old']},'农夫也会被自家洒水器浇到'],
+ ['garden',-9,{spr:2},'只有水，没有农夫'],
+ ['garden',6,{spr:1,nap:2},'先看好路线再出发'],
+ ['garden',10,{spr:1,fs:['uncle'],boss:1},'章末关：最后农夫会发火'],
+
+ ['yard',3,{dog:1},'大黄狗会舔你，跑起来就能甩掉'],
+ ['yard',-1,{dog:1,nap:1},'狗叫声吵不醒农夫，你会'],
+ ['sun',5,{sun:1},'太阳会慢慢晒掉泥'],
+ ['sun',2,{sun:1,nap:1},'从一个泥潭跳到下一个'],
+ ['yard',9,{dog:1,fs:['old']},'引农夫喷到狗狗试试'],
+ ['sun',-10,{sun:1,spr:1},'洒水器今天也很热'],
+ ['yard',4,{dog:1,spr:1},'狗狗跑一会儿就累了'],
+ ['sun',7,{sun:1,fs:['old']},'泥潭里最凉快'],
+ ['yard',-2,{dog:1,nap:2},'今天只有狗狗醒着'],
+ ['sun',9,{sun:1,dog:1,fs:['uncle'],boss:1},'章末关：最后农夫会发火'],
+
+ ['rain',1,{rain:1},'要下雨了就躲到大树下'],
+ ['snow',0,{ice:1},'雪地很滑，早点松手'],
+ ['rain',7,{rain:1,nap:1},'雨声再大，他也睡得着'],
+ ['snow',4,{ice:1,nap:1},'小心别滑到他身边'],
+ ['rain',3,{rain:1,fs:['old']},'树干也能挡水'],
+ ['snow',2,{ice:1,fs:['santa'],atks:['lob']},'看地上的圈，雪球会落在那里'],
+ ['rain',-10,{rain:1,spr:1},'下雨天还开着洒水器'],
+ ['snow',-5,{ice:1,nap:2},'滑一滑，绕一绕'],
+ ['rain',9,{rain:1,nap:2},'滚一会儿，躲一会儿'],
+ ['hsnow',6,{ice:1,rain:1,fs:['santa'],boss:1},'章末关：暴风雪来了'],
+
+ ['night',5,{night:1},'天黑了，泥潭在中间'],
+ ['night',1,{night:1,nap:1},'黑灯瞎火，别踩到农夫'],
+ ['night',2,{night:1,fs:['uncle']},'躲开手电筒的光'],
+ ['night',-4,{night:1,spr:1},'听见水声了吗'],
+ ['night',7,{night:1,fs:['old']},'躲在草垛后面，光照不到'],
+ ['night',3,{night:1,nap:2},'呼噜声就是警报'],
+ ['night',-9,{night:1,fs:['uncle']},'滚泥有声音，听到他会转头'],
+ ['night',6,{night:1,nap:1,spr:1},'慢慢摸过去'],
+ ['night',-2,{night:1,fs:['old'],nap:1},'一个醒着，一个睡着'],
+ ['night',10,{night:1,fs:['uncle'],boss:1},'章末关：最后农夫会发火'],
+
+ ['dusk',1,{fs:['uncle','old']},'站中间，让他们互相喷'],
+ ['hgarden',3,{dog:1,spr:1},'狗狗也怕水'],
+ ['hsun',2,{sun:1,fs:['uncle'],atks:['charge','jet']},'引他踩进泥潭会滑倒'],
+ ['hsnow',5,{ice:1,nap:3},'冰上绕三圈'],
+ ['dusk',-10,{nap:2,dog:1},'该睡的睡，该跑的跑'],
+ ['hgarden',7,{spr:2,fs:['old']},'他自己也会被浇到'],
+ ['hsnow',-1,{rain:1,ice:1,nap:1},'风雪来了躲树下'],
+ ['dusk',9,{fs:['uncle','old'],atks:['jet','charge']},'两个农夫，互相添乱'],
+ ['hell',4,{dog:1,fs:['hell']},'最凶的农夫来了，其实也还好'],
+ ['hell',-2,{fs:['hell','old'],dog:1,boss:1},'最后一关，全员出动']
+];
+const SONGS={farm:0,autumn:1,garden:2,yard:3,sun:4,rain:5,snow:6,night:7,dusk:8,hell:9,hgarden:2,hsnow:6,hsun:4};
+const HREF=465; // 摆苹果、洒水器时假设的场地高度
+
+// 在空地上找位置：离 far 里的每个 [x,y,距离] 都够远。用关卡号做种子，所以每次摆出来都一样
+function spots(seed,n,far,gap,y0=.12,y1=.95){
+ let s=seed*7919+17;const r=()=>(s=s*16807%2147483647)/2147483647,out=[];
+ for(let t=0;t<4000&&out.length<n;t++){const g=gap*(1-t/5200),x=45+r()*310,y=y0+r()*(y1-y0);
+  if(far.every(q=>hypot(x-q[0],(y-q[1])*HREF)>q[2])&&out.every(q=>hypot(x-q[0],(y-q[1])*HREF)>g))out.push([x|0,+y.toFixed(3)])}
+ return out;
+}
+const mixv=(a,b,t)=>+(a+(b-a)*t).toFixed(4);
+function casual([theme,map,m,tip],i){ // 把一行展开成完整关卡；d 从 0 到 1，越往后稍微难一点，每章开头会松一口气
+ const ch=i/10|0,n=i%10,d=min(1,ch*.12+n*.035+(m.boss?.06:0)),flip=map<0,M=MAP[Math.abs(map)],X=x=>flip?400-x:x,v=(a,b)=>mixv(a,b,d);
+ const wet=m.rain,pools=M.p.map(([x,y])=>[X(x),y,m.tut?90:80,m.tut?62:55]),obs=m.tut?[]:M.o.map(([x,y])=>[X(x),y,wet?'tree':'hay']);
+ const start=[200,M.py,85],walls=[...pools.map(p=>[p[0],p[1],100]),...obs.map(o=>[o[0],o[1],70])];
+ const spr=spots(i+100,m.spr||0,[...obs.map(o=>[o[0],o[1],62]),...pools.map(p=>[p[0],p[1],88]),[200,M.py,110]],150,.2,.9).map((q,j)=>[...q,j*3]);
+ const naps=spots(i+200,m.nap||0,[...walls,...spr.map(q=>[q[0],q[1],80]),[200,M.py,125]],120,.14,.95);
+ const apples=m.tut?[]:spots(i+300,3,[...obs.map(o=>[o[0],o[1],62]),...naps.map(q=>[q[0],q[1],68]),...spr.map(q=>[q[0],q[1],50]),start],150,.1,.96);
+ const fight={speed:v(48,78),wind:v(1.5,.95),lock:v(.85,.48),cool:v(2.4,1.4),lead:0};
+ return{...BASE,name:CH[ch].name,c:CH[ch].c,theme,tip,song:m.tut?10:SONGS[theme],hp:3,fs:[],atks:['jet'],first:v(3,1.8),len:v(220,260),wash:v(.8,1.4),gain:v(.005,.0032),cv:230,drain:4000,
+  ...fight,...m,py:M.py,pools,obs,spr,naps,apples,sun:m.sun?.006:0,rainFade:.045,lick:.18,dogV:205,sprW:.7,
+  rage:{...fight,cool:fight.cool*(m.boss?.8:1),speed:fight.speed*(m.boss?1.2:1),dist:m.boss?460:v(300,440),atks:m.boss?['jet','jet','charge']:m.atks||['jet']},
+  ...(m.tut?{fs:['old'],speed:60,wind:1.7,lock:1,cool:1.6,first:1,len:260,gain:.0085}:{}),hold:m.boss?2.4:0};
+}
+
+// ---------- 高手关：保留最早的高难度玩法，最后一步一次都不能被冲到 ----------
+const HARD=[
+ {song:5,name:'雷雨天',s:'雷雨',c:'#4b7f95',theme:'rain',tip:'下雨会冲掉泥，快躲到大树下',rain:1,speed:80,wind:.9,lock:.4,cool:1.3,gain:.0078,atks:['jet','sweep','charge'],
   pools:[[92,.3,64,44],[312,.46,62,43],[110,.86,66,45]],obs:[[206,.33,'tree'],[196,.68,'tree']],rage:{...RG,wind:.92,lock:.5,cool:1}},
- {name:'下雪啦',s:'雪地',c:'#5aa2d8',theme:'snow',tip:'雪地打滑，要提前刹车',ice:1,fs:['santa'],speed:82,wind:.92,lock:.44,cool:1.25,atks:['lob','jet','charge'],rage:{...RG,wind:.95,lock:.54,cool:1.1,dist:380,atks:['jet','lob']}},
- {name:'黑夜偷泥',s:'黑夜',c:'#27356e',theme:'night',py:.6,tip:'滚泥有声音，农夫还会猛回头',night:1,speed:122,wind:.62,lock:.28,cool:.55,lead:.18,wash:4,gain:.0043,atks:['jet','charge','sweep'],
+ {song:6,name:'下雪啦',s:'雪地',c:'#5aa2d8',theme:'snow',tip:'雪地打滑，要提前刹车',ice:1,fs:['santa'],speed:82,wind:.92,lock:.44,cool:1.25,atks:['lob','jet','charge'],rage:{...RG,wind:.95,lock:.54,cool:1.1,dist:380,atks:['jet','lob']}},
+ {song:7,name:'黑夜偷泥',s:'黑夜',c:'#27356e',theme:'night',py:.6,tip:'滚泥有声音，农夫还会猛回头',night:1,speed:122,wind:.62,lock:.28,cool:.55,lead:.18,wash:4,gain:.0043,atks:['jet','charge','sweep'],
   pools:[[88,.26,60,42],[312,.4,60,42],[100,.68,60,42],[300,.86,62,42]],obs:[[212,.24,'hay'],[196,.52,'hay'],[196,.8,'hay']],rage:{...RG,wind:.86,lock:.46,cool:1.2,speed:95,dist:500,atks:['jet','sweep']}},
- {name:'双人夹击',s:'双人',c:'#d4573f',theme:'dusk',tip:'站在两个农夫中间，让他们互相喷',fs:['uncle','old'],speed:80,wind:.9,lock:.38,cool:1.6,first:1.8,lead:.1,wash:2.3,gain:.0072,atks:['jet','charge','jet','sweep'],rage:{...RG,wind:.9,lock:.46,cool:1.35,dist:850,atks:['jet','jet','charge']}},
- {name:'地狱农夫',s:'地狱',c:'#8c1712',theme:'hell',tip:'前九关学的都用上吧',fs:['hell'],speed:105,pref:135,wind:.68,lock:.27,cool:.6,first:1.6,len:300,lead:.22,wash:3.4,gain:.0088,cv:360,drain:850,atks:['jet','sweep','lob','charge','jet'],onePool:true,
+ {song:8,name:'双人夹击',s:'双人',c:'#d4573f',theme:'dusk',tip:'站在两个农夫中间，让他们互相喷',fs:['uncle','old'],speed:80,wind:.9,lock:.38,cool:1.6,first:1.8,lead:.1,wash:2.3,gain:.0072,atks:['jet','charge','jet','sweep'],rage:{...RG,wind:.9,lock:.46,cool:1.35,dist:850,atks:['jet','jet','charge']}},
+ {song:9,name:'地狱农夫',s:'地狱',c:'#8c1712',theme:'hell',tip:'没有机关，只有一个很凶的农夫',fs:['hell'],speed:105,pref:135,wind:.68,lock:.27,cool:.6,first:1.6,len:300,lead:.22,wash:3.4,gain:.0088,cv:360,drain:850,atks:['jet','sweep','lob','charge','jet'],onePool:true,
   rage:{wind:.58,lock:.29,cool:.36,speed:125,dist:1050,atks:['jet','lob','sweep','jet','charge']}},
- {name:'教学关',s:'教学',c:'#e8708a',theme:'farm',tut:1,tip:'学会滚泥、躲水和滚满全身',py:.3,fs:['old'],speed:60,wind:1.7,lock:1,cool:1.6,first:1,len:260,lead:0,wash:1.2,gain:.0085,drain:1e9,atks:['jet'],pools:[[200,.56,90,62]],obs:[],rage:{dist:330}},
- // 高手关：把前面的机关两两混搭，农夫也更凶
- {name:'疯狗菜园',s:'狗园',c:'#5b3a8c',theme:'hgarden',py:.58,tip:'洒水器和大黄狗一起上',fs:['hell'],dog:1,spr:[[196,.42,0],[214,.8,3]],speed:88,wind:.78,lock:.33,cool:.95,first:2,len:280,lead:.15,wash:2.8,gain:.0078,cv:330,drain:1000,atks:['jet','lob','charge','jet'],
+ {song:11,name:'疯狗菜园',s:'狗园',c:'#5b3a8c',theme:'hgarden',py:.58,tip:'洒水器和大黄狗一起上',fs:['hell'],dog:1,spr:[[196,.42,0],[214,.8,3]],speed:88,wind:.78,lock:.33,cool:.95,first:2,len:280,lead:.15,wash:2.8,gain:.0078,cv:330,drain:1000,atks:['jet','lob','charge','jet'],
   pools:[[96,.27,64,44],[306,.56,64,44],[106,.68,64,44]],obs:[[250,.24,'hay']],rage:{wind:.62,lock:.3,cool:.42,speed:112,dist:1050,atks:['jet','lob','sweep']}},
- {name:'暴风雪',s:'风雪',c:'#3c6e9e',theme:'hsnow',tip:'脚下打滑，还要赶在暴风雪前躲到树下',ice:1,rain:1,fs:['santa'],speed:92,wind:.78,lock:.35,cool:.9,len:280,lead:.14,wash:2.4,gain:.0094,cv:320,drain:1000,atks:['lob','jet','sweep','charge'],
+ {song:12,name:'暴风雪',s:'风雪',c:'#3c6e9e',theme:'hsnow',tip:'脚下打滑，还要赶在暴风雪前躲到树下',ice:1,rain:1,fs:['santa'],speed:92,wind:.78,lock:.35,cool:.9,len:280,lead:.14,wash:2.4,gain:.0094,cv:320,drain:1000,atks:['lob','jet','sweep','charge'],
   pools:[[92,.3,64,44],[312,.46,62,43],[110,.86,66,45]],obs:[[206,.33,'tree'],[196,.68,'tree']],rage:{wind:.66,lock:.33,cool:.5,speed:105,dist:850,atks:['jet','lob','sweep']}},
- {name:'黑夜双煞',s:'双煞',c:'#1a1f4a',theme:'night',py:.6,tip:'两支手电筒，别被夹在中间',night:1,fs:['hell','uncle'],speed:105,wind:.74,lock:.34,cool:1,lead:.14,wash:3,gain:.0058,cv:320,atks:['jet','charge','jet','sweep'],
+ {song:13,name:'黑夜双煞',s:'双煞',c:'#1a1f4a',theme:'night',py:.6,tip:'两支手电筒，别被夹在中间',night:1,fs:['hell','uncle'],speed:105,wind:.74,lock:.34,cool:1,lead:.14,wash:3,gain:.0058,cv:320,atks:['jet','charge','jet','sweep'],
   pools:[[88,.26,60,42],[312,.4,60,42],[100,.68,60,42],[300,.86,62,42]],obs:[[212,.24,'hay'],[196,.52,'hay'],[196,.8,'hay']],rage:{wind:.66,lock:.33,cool:.65,speed:108,dist:1300,atks:['jet','jet','charge']}},
- {name:'烈日狂奔',s:'狂奔',c:'#c4521a',theme:'hsun',py:.33,tip:'泥一直在晒干，农夫一直在冲过来',sun:.03,fs:['hell'],speed:100,wind:.7,lock:.3,cool:.55,len:280,lead:.18,wash:2.8,gain:.0085,cv:390,drain:800,atks:['charge','charge','jet','charge','sweep'],
+ {song:14,name:'烈日狂奔',s:'狂奔',c:'#c4521a',theme:'hsun',py:.33,tip:'泥一直在晒干，农夫一直在冲过来',sun:.03,fs:['hell'],speed:100,wind:.7,lock:.3,cool:.55,len:280,lead:.18,wash:2.8,gain:.0085,cv:390,drain:800,atks:['charge','charge','jet','charge','sweep'],
   pools:[[92,.3,62,43],[304,.44,64,44],[110,.82,66,45]],obs:[[196,.5,'hay'],[214,.72,'hay']],rage:{wind:.56,lock:.28,cool:.38,speed:125,dist:1250,atks:['jet','charge','sweep']}},
- {name:'全员出动',s:'全员',c:'#5c0f0c',theme:'hell',py:.58,tip:'两个农夫、大黄狗、洒水器，祝你好运',fs:['hell','old'],dog:1,spr:[[200,.42,0]],speed:88,wind:.8,lock:.35,cool:1.25,first:2,len:280,lead:.14,wash:2.8,gain:.0088,cv:330,drain:1100,atks:['jet','lob','jet','charge'],onePool:true,
+ {song:15,name:'全员出动',s:'全员',c:'#5c0f0c',theme:'hell',py:.58,tip:'两个农夫、大黄狗、洒水器，祝你好运',fs:['hell','old'],dog:1,spr:[[200,.42,0]],speed:88,wind:.8,lock:.35,cool:1.25,first:2,len:280,lead:.14,wash:2.8,gain:.0088,cv:330,drain:1100,atks:['jet','lob','jet','charge'],onePool:true,
   obs:[[296,.27,'hay'],[196,.72,'hay']],rage:{wind:.68,lock:.34,cool:.75,speed:104,dist:1250,atks:['jet','lob','jet']}}
-].map(l=>({...BASE,...l})).map(l=>({...l,pools:l.pools.map(([x,y,a,b])=>[x,y,max(a,70),max(b,49)])}));
-// 暴怒阶段只有剩下的那一块压在泥里滚动才涨进度；dist 是压着泥要滚的总距离
-for(const l of LV)if(!l.tut)l.rage={...l.rage,dist:l.rage.dist*BUTT};
-const HOLD=i=>i===10?0:3+min(i,9)*.12; // 暴怒后要先撑多少秒，泥潭才变大：第一关 3 秒，第十关约 4 秒
-const BIG=[90,62]; // 最后阶段每个泥潭至少这么大，教学关也一样
-const RAGE=.95,R=30,VMAX=265;
-module.exports={LV,lvName,BUTT,ASSIST,HOLD,BIG,RAGE,R,VMAX};
+].map((l,n)=>({...BASE,naps:[],apples:[],...l,hard:1,hp:1,hold:3+min(n+5,9)*.12,rainFade:.1,lick:.42,dogV:232,sprW:.95}));
+
+const LV=[...ROWS.map(casual),...HARD].map(l=>({...l,pools:l.pools.map(([x,y,a,b])=>[x,y,max(a,70),max(b,49)])}));
+// 最后阶段只有剩下的那一块压在泥里滚动才涨进度；dist 是压着泥要滚的总距离
+const BUTT=.5,ASSIST=.3;
+for(const l of LV)l.rage={...l.rage,dist:l.rage.dist*BUTT};
+const MAIN=ROWS.length; // 从这个编号开始是高手关
+const lvName=i=>i<MAIN?`第 ${i+1} 关`:`高手关 ${LV[i].name}`;
+const BIG=[90,62]; // 最后阶段每个泥潭至少这么大
+const NAP=88; // 睡着的农夫能听到多远
+const RAGE=.95,R=30,VMAX=265,VEASY=300; // 小猪速度：高手关 / 闯关模式
+module.exports={LV,CH,MAIN,lvName,ASSIST,BIG,NAP,RAGE,R,VMAX,VEASY};

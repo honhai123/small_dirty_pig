@@ -1,9 +1,9 @@
 // 小泥猪主程序：规则 → 画面 → 菜单和结算 → 输入 → 主循环
 // 关卡数值在 levels.js，声音在 sound.js，微信接口都收在 platform.js
 const {PI,sin,cos,hypot,min,max,abs,sqrt,atan2,rnd,TAU,clamp,lerp,pick}=require('./util');
-const {LV,lvName,ASSIST,HOLD,BIG,RAGE,R,VMAX}=require('./levels');
+const {LV,CH,MAIN,lvName,ASSIST,BIG,NAP,RAGE,R,VMAX,VEASY}=require('./levels');
 const {N,PT,PARTS,dot,ap,mul,rot,upright,ease}=require('./body');
-const {canvas:cv,newCanvas,font:F,screen,readSave,writeSave,vibrate,bind}=require('./platform');
+const {canvas:cv,newCanvas,font:F,screen,readSave,writeSave,vibrate,bind,testing}=require('./platform');
 const snd=require('./sound'),{pig,sfx,tone}=snd;
 
 const g=cv.getContext('2d'),W=400; // 画面固定按 400 宽来画，再整体缩放到屏幕
@@ -11,8 +11,14 @@ let H=820,SC=1,T=128,B=780; // T、B 是场地的上下边
 let K=1,OX=0,OY=0,HY=20,CY=32; // K 画面单位 → 屏幕像素；OX/OY 左上角留白；HY 进度条位置；CY 左上角按钮的中心
 
 // ---------- 存档 ----------
-const Z=()=>Array(16).fill(0),blank=()=>({v:2,tries:Z(),best:Z(),time:Z(),mute:false});
-const load=o=>{const n=blank();if(!o)return n;n.mute=!!o.mute;for(const k of['tries','best','time'])(o[k]||[]).forEach((v,i)=>n[k][i]=+v||0);return n};
+// star 每关最多拿到几个苹果，done 过关（1 过关 2 跳过），lost 连续失败几次，tries / best / time 是次数、最高进度、最快用时
+const KEYS=['star','done','lost','tries','best','time'];
+function load(o){
+ const n={v:3,mute:!!(o&&o.mute)};for(const k of KEYS)n[k]=LV.map(()=>0);if(!o)return n;
+ if(o.v===3){for(const k of KEYS)(o[k]||[]).forEach((v,i)=>{if(i<LV.length)n[k][i]=+v||0});return n}
+ [5,6,7,8,9,11,12,13,14,15].forEach((a,j)=>{for(const k of['tries','best','time'])n[k][MAIN+j]=+(o[k]||[])[a]||0;n.done[MAIN+j]=n.time[MAIN+j]?1:0}); // 旧版的后五关和高手关搬到现在的高手关
+ return n;
+}
 const save=load(readSave());
 const store=()=>writeSave(save);
 const setMode=(m,q)=>{mode=m;hush=q;snd.setQuiet(q)};
@@ -22,25 +28,29 @@ const buzz=p=>{if(!hush)vibrate(p)};
 // ---------- 局内状态 ----------
 let S,mode='menu',drag=null,keys={},shake=0;
 const area=(x,y)=>[clamp(x,R+4,W-R-4),clamp(y,T+22,B)];
+// 同一关连输两次，农夫就会慢一点，再多给一颗心（高手关除外）
+const tired=i=>i<MAIN&&save.lost[i]>=2;
+const helped=i=>{const L=LV[i];if(!tired(i))return L;const ease=q=>({...q,speed:q.speed*.8,wind:q.wind*1.25,lock:q.lock*1.25,cool:q.cool*1.3});return{...ease(L),rage:ease(L.rage),hp:L.hp+1,wash:L.wash*.7}};
 function reset(i){
- const h=B-T,L=LV[i];
- S={i,L,t:0,phase:'play',pt:0,rage:0,mis:0,hits:0,part:null,order:[],
-  pig:{x:200,y:T+h*.44,vx:0,vy:0,tx:200,ty:T+h*.44,m:upright(1.1),h:1.1,d:new Float32Array(N),mud:0,wet:0,face:0,roll:0,trail:0},
-  fs:L.fs.map((k,j)=>({k,j,x:j?330:200,y:j?T+h*.93:T+34,s:'walk',t:L.first+j*1.5,a:PI/2,atk:'jet',n:j,walk:0,jl:0,jet:null,dir:1,mudT:0,near:999,hit:false,mem:0,look:PI/2,wp:null})),
+ const h=B-T,L=helped(i);
+ S={i,L,t:0,phase:'play',pt:0,rage:0,mis:0,hits:0,hp:L.hp,got:0,part:null,order:[],
+  pig:{x:200,y:T+h*.44,vx:0,vy:0,tx:200,ty:T+h*.44,m:upright(1.1),h:1.1,d:new Float32Array(N),wet:0,inv:0,face:0,roll:0,trail:0},
+  fs:L.fs.map((k,j)=>({k,j,x:j?330:200,y:j?T+h*.93:T+34,s:'walk',t:L.first+j*1.5,a:PI/2,atk:'jet',n:j,walk:0,jl:0,jet:null,dir:1,mudT:0,near:999,hit:false,mem:0,look:PI/2,wp:null})).concat(L.naps.map(([x,y],j)=>({k:'old',nap:1,al:0,j:1+j,x,y:T+h*y,s:'walk',t:9,a:PI/2,atk:'jet',n:0,walk:0,jl:0,jet:null,dir:j%2?-1:1,mudT:0,near:999,hit:false,mem:0,look:PI/2,wp:null}))),
+  apples:L.apples.map(([x,y])=>({x,y:T+h*y,got:0})),
   pools:L.pools.map(([x,y,rx,ry])=>({x,y:T+h*y,rx,ry,a:1,dry:false,on:true,grow:1})),
   hay:L.obs.map(([x,y,k])=>({x,y:T+h*y,k,r:k==='tree'?10:22,gone:0})),
   spr:(L.spr||[]).map(([x,y,o])=>({x,y:T+h*y,o,a:o,l:0})),
   dog:L.dog?{x:330,y:T+30,s:'sit',t:4.5,dir:-1,run:0}:null,wet:0,
-  lobs:[],fx:[],txt:[],marks:[],hint:i===0?1:0};
+  lobs:[],fx:[],txt:[],marks:[]};
  S.pig.y=S.pig.ty=T+h*(L.py||.44);
  drag=null;if(bgT!==L.theme+(L.dog?'+':''))paintBg();
 }
 const prog=()=>{if(S.phase==='win')return 1;if(S.part)return RAGE+(1-RAGE)*S.rage;let s=0;for(const v of S.pig.d)s+=v;return min(RAGE,s/N)};
 const poolR=p=>p.grow*sqrt(clamp(p.a,.12,1));
 const inPool=(x,y,k=1)=>S.pools.find(p=>p.on&&!p.dry&&((x-p.x)/(p.rx*poolR(p)*k))**2+((y-p.y)/(p.ry*poolR(p)*k))**2<1);
-const say=(s,x,y,c='#fff',z=22)=>{S.txt.push({s,x:clamp(x,60,W-60),y,c,z,t:0});if(S.txt.length>6)S.txt.shift()};
+const say=(s,x,y,c='#fff',z=22)=>{const e=min(W/2,s.length*z/2+8);S.txt.push({s,x:clamp(x,e,W-e),y,c,z,t:0});if(S.txt.length>6)S.txt.shift()};
 const drops=(x,y,c,n,v=130)=>{for(let i=0;i<n;i++){const a=rnd()*TAU,s=v*(.3+rnd());S.fx.push({x,y,vx:cos(a)*s,vy:sin(a)*s*.7-v*.7,c,r:2+rnd()*4,t:.35+rnd()*.35})}if(S.fx.length>220)S.fx.splice(0,S.fx.length-220)};
-const butt=()=>ap(S.pig.m,S.tv||[-1,0,0]),pressed=()=>butt()[2]<-.3,mad=()=>S.part&&!S.L.tut;
+const butt=()=>ap(S.pig.m,S.tv||[-1,0,0]),pressed=()=>butt()[2]<(S.L.hard?-.3:-.1),mad=()=>S.part&&(S.L.hard||S.L.boss); // 只有高手关和每章最后一关，农夫才会暴怒
 const nozzle=f=>[f.x+cos(f.a)*24,f.y-24+sin(f.a)*20];
 const solid=h=>h.gone<=0;
 function reach(x,y,a,len){ // 草垛和树干能挡水
@@ -49,12 +59,16 @@ function reach(x,y,a,len){ // 草垛和树干能挡水
 }
 const segD=(px,py,x,y,a,l)=>{const k=clamp((px-x)*cos(a)+(py-y)*sin(a),0,l);return hypot(px-x-cos(a)*k,py-y-sin(a)*k)};
 
+// 闯关模式：进度每过四分之一就存住，之后再怎么被冲也不会掉回去
+const safe=()=>!S.L.hard&&prog()<=(S.qt||0)/4;
 function wash(dt,ang,all,f){ // 朝着水的那一面会被冲干净
- const p=S.pig;p.wet=.3;S.hits+=dt;if(f)f.hit=true;
- if(S.part){lose();return}
+ const p=S.pig;if(f)f.hit=true;if(p.inv>0)return;p.wet=.3;S.hits+=dt;
+ if(S.part){ // 最后一步被冲到：掉一颗心，进度不退，还有一会儿冲不到
+  if(--S.hp<=0){lose();return}
+  p.inv=2;shake=.25;pig.squeal();buzz(50);drops(p.x,p.y-16,'#8fdcff',20,180);say(`没事，还有 ${S.hp} 颗心`,p.x,p.y-60,'#fff',24);return}
  if(!(S.sq>S.t)){S.sq=S.t+1.1;pig.squeal()}
  const w=[-cos(ang),-sin(ang),.25];
- for(let i=0;i<N;i++){const k=all?1:max(0,dot(ap(p.m,PT[i]),w)+.25);p.d[i]=max(0,p.d[i]-k*S.L.wash*dt)}
+ if(!safe())for(let i=0;i<N;i++){const k=all?1:max(0,dot(ap(p.m,PT[i]),w)+.25);p.d[i]=max(0,p.d[i]-k*S.L.wash*dt)}
  if(!all)p.x+=cos(ang)*60*dt,p.y+=sin(ang)*60*dt;
  if(rnd()<.5)drops(p.x,p.y-16,pick(['#fff','#8fdcff','#4db8f0']),2);
 }
@@ -66,8 +80,8 @@ function startRage(){
  const c=[0,0,0];S.order=[];PT.forEach((u,k)=>{if(dot(seed,u)>.78&&p.d[k]<.97){S.order.push(k);u.forEach((v,n)=>c[n]+=v*(1-p.d[k]))}else p.d[k]=1});
  const l=hypot(...c)||1;S.tv=c.map(v=>v/l);S.part=PARTS.map(q=>[dot(q[1],S.tv),q]).sort((a,b)=>b[0]-a[0])[0][1];
  S.order.sort((a,b)=>dot(PT[a],S.tv)-dot(PT[b],S.tv));S.d0=S.order.map(k=>p.d[k]);
- S.phase='rageIn';S.pt=0;S.fs.forEach((f,j)=>{f.s='walk';f.t=.5+j*.8;f.jet=null});S.lobs=[];if(S.dog)S.dog.s='hide';if(S.L.tut)sfx.giggle();else{shake=.6;sfx.rage();buzz([80,50,80])}
- for(const q of S.pools)q.a=1,q.dry=false;S.hold=HOLD(S.i);
+ S.phase='rageIn';S.pt=0;S.fs.forEach((f,j)=>{f.s='walk';f.t=.5+j*.8;f.jet=null;f.al=0});S.lobs=[];if(S.dog)S.dog.s='hide';if(!mad())sfx.giggle();else{shake=.6;sfx.rage();buzz([80,50,80])}
+ for(const q of S.pools)q.a=1,q.dry=false;S.hold=S.L.hold;if(!S.hold)for(const q of S.pools)q.big=1;
  if(S.L.onePool){S.pools.forEach(q=>q.on=false);movePool()}
 }
 function movePool(){ // 地狱关暴怒时只剩一个会换位置的泥潭
@@ -78,6 +92,12 @@ function movePool(){ // 地狱关暴怒时只剩一个会换位置的泥潭
 function daze(o,s){o.s='slip';o.t=1.7;o.jet=null;o.wetT=1.7;sfx.slip();shake=.2;buzz(40);drops(o.x,o.y-20,'#8fdcff',20,180);mischief(s,o.x,o.y-80)}
 function mischief(s,x,y){S.mis++;say(s,x,y,'#ffd94a',26);sfx.giggle();S.pig.face=1}
 
+function stepNap(dt,f){ // 睡着的农夫：在圈里待久了才会醒，喷一次水又睡着
+ if(f.s==='wind'||f.s==='act'||f.s==='slip'){stepFarmer(dt,f);if(f.s==='cool'||f.s==='walk'){f.s='walk';f.t=9;f.al=-1.2;f.jet=null}return}
+ const p=S.pig,d=hypot(p.x-f.x,p.y-f.y);f.t=9;
+ if(d<NAP&&!(p.inv>0))f.al+=dt/1.3;else f.al=f.al>0?max(0,f.al-dt*.8):min(0,f.al+dt);
+ if(f.al>=1){f.al=0;f.s='wind';f.atk='jet';f.t=f.w=S.L.wind;f.locked=false;f.near=999;f.hit=false;f.mem=1;sfx.warn();say('谁呀！',f.x,f.y-104,'#ffd94a',26)}
+}
 function stepFarmer(dt,f){
  const p=S.pig,L=S.L,Q=S.part?{...L,...L.rage}:L,bx=p.x,by=p.y-14,d=hypot(p.x-f.x,p.y-f.y)||1;
  f.t-=dt;f.jet=null;if(S.part)f.look=f.a,f.mem=1;f.mudT=max(0,f.mudT-dt);
@@ -95,7 +115,7 @@ function stepFarmer(dt,f){
   if(f.mem>0){f.mem-=dt;if(f.mem<=0&&f.s!=='slip'){mischief('咦，猪呢？',f.x,f.y-100)}f.look+=df*min(1,dt*7)}
   else if(f.s==='walk'||f.s==='cool'){
    if(!f.wp||hypot(f.wp[0]-f.x,f.wp[1]-f.y)<30||(f.wt-=dt)<0){const q=pick(S.pools);f.wp=area(q.x+(q.x<200?95:-95),q.y+rnd()*60-30);f.wt=5}
-   const wa=atan2(f.wp[1]-f.y,f.wp[0]-f.x),hear=p.roll>.5&&d<205,flip=(f.fl=(f.fl??5)-dt)<.0,g=hear||flip?an:wa+sin(S.t*1.5)*.75,k=atan2(sin(g-f.look),cos(g-f.look));
+   const wa=atan2(f.wp[1]-f.y,f.wp[0]-f.x),hear=p.roll>.5&&d<205,flip=L.hard&&(f.fl=(f.fl??5)-dt)<.0,g=hear||flip?an:wa+sin(S.t*1.5)*.75,k=atan2(sin(g-f.look),cos(g-f.look));
    if(f.fl<.55&&!f.sus){f.sus=1;say('嗯？',f.x,f.y-104,'#ffd94a',30);sfx.lock()}if(f.fl<-.7){f.fl=4+rnd()*3;f.sus=0}
    f.look+=k*min(1,dt*(flip?9:hear?1.8:2.6));f.a=f.look;f.dir=cos(f.look)<0?-1:1;move(cos(wa)*(flip||f.sus?0:88),sin(wa)*(flip||f.sus?0:88),true);f.t=max(f.t,.35);return}
  }
@@ -106,8 +126,7 @@ function stepFarmer(dt,f){
   if(f.t<=0&&d<Q.len*1.15){
    f.s='wind';f.atk=Q.atks[f.n++%Q.atks.length];if(f.atk==='sweep'&&d>190)f.atk='jet';
    f.t=Q.wind*(f.atk==='sweep'?1.15:1);f.w=f.t;f.locked=false;f.near=999;f.hit=false;f.sd=rnd()<.5?-1:1;track();sfx.warn();
-   if(S.hint===2){S.hint=3;S.tip=['他要喷水了，快躲开那条线！',3]}
-   if(f.atk==='charge'&&!S.tipC&&S.i<2){S.tipC=1;S.tip=['他要扑过来！引他踩进泥潭会滑倒',3]}
+   if(f.atk==='charge'&&!S.tipC&&!S.L.hard){S.tipC=1;S.tip=['他要扑过来！引他踩进泥潭会滑倒',3]}
   }
  }else if(f.s==='wind'){
   if(f.t>Q.lock)track();else if(!f.locked){f.locked=true;sfx.lock()}
@@ -132,7 +151,7 @@ function stepFarmer(dt,f){
  }else if(f.s==='slip'&&f.t<=0){f.s='walk';f.t=.5}
 }
 
-const TUT=['按住屏幕拖动，把小猪带进泥潭','在泥里滚起来！碰到泥的地方才会变脏','农夫要喷水了，离开那条线','躲得漂亮！继续滚到 95%'];
+const TUT=['手指放在下面拖动，把小猪带进泥潭','在泥里滚起来！碰到泥的地方才会变脏','农夫要喷水了，离开那条线','躲得漂亮！继续滚到 95%'];
 function tutText(){ // 教学关下方的提示
  if(!S.part)return S.ts===2&&S.fs[0].s!=='wind'&&S.fs[0].s!=='act'?'农夫醒了！水管鼓包就是要喷水':TUT[S.ts];
  return!inPool(S.pig.x,S.pig.y)?'白圈是还没滚到的地方，回泥潭里滚它':S.rub>0?'对了！压住它，小幅来回蹭':`往箭头那边滚，把${S.part[0]}压进泥里`;
@@ -144,28 +163,28 @@ function stepTut(dt){
  else if(S.ts===2){const was=f.s;stepFarmer(dt,f);if(was==='act'&&f.s==='cool'){if(f.hit){say('没关系，再躲一次',W/2,T+120,'#fff',24)}else{S.ts=3;f.jet=null}}}
  if(S.ts!==2){f.s='walk';f.jet=null;f.t=9;const d=hypot(200-f.x,T+34-f.y);if(d>4){f.x+=(200-f.x)/d*70*dt;f.y+=(T+34-f.y)/d*70*dt;f.walk+=70*dt}}
 }
-const rainAt=()=>{if(!S.L.rain||S.part)return 0;const t=S.t%10.5;return t<4.5?0:t<6.5?1:2}; // 0 晴 1 预告 2 下雨
+const rainAt=()=>{if(!S.L.rain||S.part)return 0;const[dry,len]=S.L.hard?[4.5,10.5]:[7,12],t=S.t%len;return t<dry?0:t<dry+2?1:2}; // 0 晴 1 预告 2 下雨
 const sprOn=q=>{const t=(S.t+q.o)%6;return t<2.4?0:t<3.2?1:2};
 const underTree=()=>S.hay.some(h=>h.k==='tree'&&hypot(S.pig.x-h.x,S.pig.y-h.y)<66);
 function stepWorld(dt,pool){ // 各关的机关
- const p=S.pig,L=S.L,fade=v=>{for(let i=0;i<N;i++)p.d[i]=max(0,p.d[i]-v*dt)};
+ const p=S.pig,L=S.L,fade=v=>{if(!safe())for(let i=0;i<N;i++)p.d[i]=max(0,p.d[i]-v*dt)};
  if(L.sun&&!S.part&&!pool&&S.t>2){fade(L.sun);if(rnd()<.1&&prog()>.05)drops(p.x+rnd()*30-15,p.y-10,'#a87849',1,50)}
  const ra=rainAt();if(ra!==S.ra){S.ra=ra;if(ra===1){S.tip=[L.ice?'暴风雪来了，快躲到树下！':'要下雨了，快躲到树下！',2];tone(70,.8,{type:'sawtooth',to:40,v:.25})}}
- if(ra===2){for(const q of S.pools)q.a=min(1,q.a+dt*.3);if(!underTree()){fade(.1);p.wet=max(p.wet,.05)}}
- for(const q of S.spr){const on=sprOn(q);q.a+=dt*.95;q.l=on===2?min(98,q.l+300*dt):0;if(!q.l)continue;
+ if(ra===2){for(const q of S.pools)q.a=min(1,q.a+dt*.3);if(!underTree()){fade(L.rainFade);p.wet=max(p.wet,.05)}}
+ for(const q of S.spr){const on=sprOn(q);q.a+=dt*L.sprW;q.l=on===2?min(98,q.l+300*dt):0;if(!q.l)continue;
   for(const o of[0,PI]){const l=reach(q.x,q.y-16,q.a+o,q.l);if(segD(p.x,p.y-14,q.x,q.y-16,q.a+o,l)<(S.part?R*.62:R*.8)+4){wash(dt,q.a+o);if(S.phase!=='play')return}
    for(const f of S.fs)if(f.s==='walk'&&!(f.wetT>0)&&segD(f.x,f.y-24,q.x,q.y-16,q.a+o,l)<14){daze(f,'被自家洒水器浇了');f.wetT=9}}}
  for(const f of S.fs)if(f.wetT>0)f.wetT-=dt;
  const g=S.dog;if(g&&g.s!=='hide'){g.t-=dt;const dx=p.x-g.x,dy=p.y-g.y,d=hypot(dx,dy)||1,go=(x,y,v)=>{const e=hypot(x-g.x,y-g.y)||1;if(e>4){g.x+=(x-g.x)/e*v*dt;g.y+=(y-g.y)/e*v*dt;g.dir=x<g.x?-1:1;g.run+=v*dt}for(const h of S.hay){const q=h.r+18,k=hypot(g.x-h.x,g.y-h.y)||1;if(solid(h)&&k<q){g.x=h.x+(g.x-h.x)/k*q+1;g.y=h.y+(g.y-h.y)/k*q}}return e};
   if(g.s==='sit'){g.dir=dx<0?-1:1;if(g.t<=0){g.s='warn';g.t=.75;say('汪！',g.x-20,g.y-50,'#ffd94a',30);tone(300,.1,{type:'sawtooth',to:160,v:.2});tone(320,.12,{type:'sawtooth',to:150,at:.16,v:.2})}}
   else if(g.s==='warn'){if(g.t<=0){g.s='run';g.t=3;g.lick=0}}
-  else if(g.s==='run'){if(d>36)go(p.x,p.y,232);else{g.lick+=dt;fade(.42);p.wet=.1;if(rnd()<.06)say(pick(['舔舔','真干净','吧唧']),g.x,g.y-44,'#ff9eb0',18)}
+  else if(g.s==='run'){if(d>36)go(p.x,p.y,L.dogV);else{g.lick+=dt;fade(L.lick);p.wet=.1;if(rnd()<.06)say(pick(['舔舔','真干净','吧唧']),g.x,g.y-44,'#ff9eb0',18)}
    if(g.t<=0||g.lick>1){if(!g.lick)mischief('甩掉狗狗啦',p.x,p.y-56);g.s='back'}}
   else if(g.s==='slip'){if(g.t<=0)g.s='back'}
   else if(go(330,T+30,130)<10){g.s='sit';g.t=4.2+rnd()*2}}
 }
 function step(dt){
- const p=S.pig,L=S.L;S.pt+=dt;shake=max(0,shake-dt);p.wet=max(0,p.wet-dt);p.face=max(0,p.face-dt);if(S.tip&&(S.tip[1]-=dt)<=0)S.tip=null;
+ const p=S.pig,L=S.L;S.pt+=dt;shake=max(0,shake-dt);p.wet=max(0,p.wet-dt);if(S.phase==='play')p.inv=max(0,p.inv-dt);p.face=max(0,p.face-dt);if(S.tip&&(S.tip[1]-=dt)<=0)S.tip=null;
  for(const o of S.fx){o.t-=dt;o.x+=o.vx*dt;o.y+=o.vy*dt;o.vy+=420*dt}S.fx=S.fx.filter(o=>o.t>0);
  for(const o of S.txt)o.t+=dt;S.txt=S.txt.filter(o=>o.t<1.15);for(const o of S.marks)o.t-=dt;S.marks=S.marks.filter(o=>o.t>0);
  for(const q of S.pools){if(q.big){q.rx=min(BIG[0],q.rx+dt*30);q.ry=min(BIG[1],q.ry+dt*22);q.x=clamp(q.x,q.rx+6,W-q.rx-6)}
@@ -182,18 +201,20 @@ function step(dt){
   else if(pl&&p.roll>.5&&S.t>(S.cry||0)){pig.grunt();S.cry=S.t+.9+rnd()*1.1}}
  // 移动
  const kx=(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0),ky=(keys.ArrowDown||keys.s?1:0)-(keys.ArrowUp||keys.w?1:0);
- if(kx||ky){const l=hypot(kx,ky);p.tx=p.x+kx/l*50;p.ty=p.y+ky/l*50;if(S.hint===1)S.hint=2}
- const pool=inPool(p.x,p.y),vm=VMAX*(pool?.86:1);
+ if(kx||ky){const l=hypot(kx,ky);p.tx=p.x+kx/l*50;p.ty=p.y+ky/l*50}
+ const pool=inPool(p.x,p.y),vm=(L.hard?VMAX:VEASY)*(pool?.86:1);
  let dx=p.tx-p.x,dy=p.ty-p.y,d=hypot(dx,dy);const sp=min(vm,d*13),ox=p.x,oy=p.y;
  const gr=L.ice&&!pool?.045:.38;p.vx=lerp(p.vx,d>.5?dx/d*sp:0,gr);p.vy=lerp(p.vy,d>.5?dy/d*sp:0,gr);p.x+=p.vx*dt;p.y+=p.vy*dt;
  for(const h of S.hay){if(h.gone>0)h.gone-=dt;const q=R+h.r,e=hypot(p.x-h.x,p.y-h.y)||1;if(h.gone>0&&h.gone<.4&&e<q+4)h.gone=.4;if(solid(h)&&e<q){p.x=h.x+(p.x-h.x)/e*q;p.y=h.y+(p.y-h.y)/e*q}}
  [p.x,p.y]=area(p.x,p.y);
+ for(const q of S.apples)if(!q.got&&hypot(p.x-q.x,p.y-q.y)<R+18){q.got=1;S.got++;p.face=1;pig.happy();buzz(30);drops(q.x,q.y-10,'#ff5a4a',10,140);say(S.got===3?'苹果吃光啦！':'真香！',q.x,q.y-46,'#ffd94a',26)}
  // 滚动和沾泥
  const mx=p.x-ox,my=p.y-oy,ds=hypot(mx,my);p.roll=lerp(p.roll,pool&&ds>.3?1:0,.15);
  if(ds>.05){const ux=mx/ds,uy=my/ds;
   if(pool){
-   p.m=mul(rot(-uy,ux,0,ds/R),p.m);if(!S.part)p.m=mul(rot(ux,uy,0,ds/R*.3),p.m);else{const b=butt(),h=hypot(b[0],b[1]);if(h>.05)p.m=mul(rot(-b[1]/h,b[0]/h,0,min(ds/R*ASSIST,h)),p.m)}p.trail=130;
-   if(S.part){if(pressed()){S.rage=min(1,S.rage+ds/S.L.rage.dist*(S.hold>0?.35:1));S.rub=.25;if(rnd()<ds*.05)drops(p.x,p.y+6,'#ffb9c6',1,120)}const n=S.order.length;S.order.forEach((k,j)=>p.d[k]=max(S.d0[j],clamp(S.rage*n-j,0,1)));if(S.rage>=1){win();return}}
+   p.m=mul(rot(-uy,ux,0,ds/R),p.m);if(!S.part)p.m=mul(rot(ux,uy,0,ds/R*.3),p.m);else{const b=butt(),h=hypot(b[0],b[1]);if(h>.05)p.m=mul(rot(-b[1]/h,b[0]/h,0,min(ds/R*(S.L.hard?ASSIST:.5),h)),p.m)}p.trail=130;
+   if(S.part){if(!S.L.hard&&!pressed())S.rage=min(1,S.rage+ds/S.L.rage.dist*.25); // 闯关模式：没压准也会慢慢涨
+    if(pressed()){S.rage=min(1,S.rage+ds/S.L.rage.dist*(S.hold>0?.35:1));S.rub=.25;if(rnd()<ds*.05)drops(p.x,p.y+6,'#ffb9c6',1,120)}const n=S.order.length;S.order.forEach((k,j)=>p.d[k]=max(S.d0[j],clamp(S.rage*n-j,0,1)));if(S.rage>=1){win();return}}
    else{for(let i=0;i<N;i++){const z=p.m[6]*PT[i][0]+p.m[7]*PT[i][1]+p.m[8]*PT[i][2];if(z<-.45&&!(S.L.tut&&S.ts<3&&p.d[i]>=.78))p.d[i]=min(1,p.d[i]+ds*S.L.gain)}pool.a-=ds/L.drain}
    if(rnd()<ds*.09)drops(p.x-ux*20,p.y+4,pick(['#6b4023','#8a5932']),1,110);
   }else{p.h=atan2(my,mx);if(p.trail>0&&(p.trail-=ds)%16<ds)S.marks.push({x:p.x+rnd()*14-7,y:p.y+rnd()*6,r:4+rnd()*6,t:5})}
@@ -201,13 +222,13 @@ function step(dt){
  if(!pool){const rest=hypot(p.vx,p.vy)<25;let h=rest?1.1:p.h+(sin(p.h)<-.3?(cos(p.h)<0?-.5:.5):0);p.m=ease(p.m,upright(h),rest?.08:.16)}
  for(const q of S.pools){if(q.life&&(q.life-=dt)<0&&q.on){q.on=false;movePool();break}
   if(q!==pool&&!q.life)q.a=min(1,q.a+dt*.075);if(q.a<.14&&!q.dry){q.dry=true;if(q===pool)say('泥被滚干了，换一个！',q.x,q.y-50,'#fff',20)}if(q.dry&&q.a>.4)q.dry=false}
- if(L.tut)stepTut(dt);else for(const f of S.fs){stepFarmer(dt,f);if(S.phase!=='play')return}
+ if(L.tut)stepTut(dt);else for(const f of S.fs){f.nap?stepNap(dt,f):stepFarmer(dt,f);if(S.phase!=='play')return}
  S.rub=max(0,(S.rub||0)-dt);
  stepWorld(dt,pool);if(S.phase!=='play')return;
  for(const o of S.lobs){o.t+=dt;if(o.t>=o.d&&!o.done){o.done=true;sfx.splash();drops(o.x,o.y,'#8fdcff',18,170);const e=hypot(p.x-o.x,(p.y-o.y)*1.3);if(e<o.r+(S.part?2:8)){wash(.2,atan2(p.y-o.y,p.x-o.x),true,o.f);if(S.phase!=='play')return}else if(e<o.r+40)p.face=.6}}
  S.lobs=S.lobs.filter(o=>o.t<o.d+.25);
  if(!S.part&&mode==='play'&&!S.bum){let v=0,n=0;PT.forEach((u,k)=>{if(u[0]<-.8){v+=p.d[k];n++}});if(v/n>.93){S.bum=1;say('屁股滚好啦！',p.x,p.y-60,'#ffb9c6',26);sfx.giggle()}}
- if(!S.part&&prog()>=RAGE-.0005)mode==='menu'?menu():startRage();
+ if(!S.part&&prog()>=RAGE-.0005)mode==='menu'?reset(S.i):startRage();
 }
 
 // 首页演示和难度测试用的自动小猪
@@ -219,7 +240,7 @@ function bot(){
   else if(q){const e=hypot((x-q.x)/q.rx,(y-q.y)/q.ry);v-=max(0,e-.5)*60;const w=S.t*4,u=butt(),l=hypot(u[0],u[1]);if(S.part&&S.smart!==0&&l>.12)v+=(cos(a)*u[0]+sin(a)*u[1])/l*(r?34:0);else v+=(cos(a)*cos(w)+sin(a)*sin(w*1.3))*18}
   for(const f of S.fs){
    if(f.s==='wind'||f.s==='act'){const[nx,ny]=nozzle(f);if(f.atk==='jet'||f.atk==='charge'){const e=segD(x,y-14,nx,ny,f.a,S.L.len);v-=max(0,64-e)*5}if(f.atk==='sweep'){const e=hypot(x-f.x,y-f.y);v-=max(0,262-e)*1.5}}
-   v-=max(0,75-hypot(x-f.x,y-f.y))*3;
+   v-=max(0,(f.nap?NAP+14:75)-hypot(x-f.x,y-f.y))*3;
    if(S.L.night&&!S.part){const d=hypot(x-f.x,y-f.y),k=atan2(y-f.y,x-f.x)-f.look;if(d<230&&abs(atan2(sin(k),cos(k)))<.6)v-=(230-d)*.6}}
   for(const o of S.lobs)if(!o.done)v-=max(0,92-hypot(x-o.x,(y-o.y)*1.3))*5;
   for(const s of S.spr)if(sprOn(s))for(const o of[0,PI])v-=max(0,56-segD(x,y-14,s.x,s.y-16,s.a+o+.25,98))*4;
@@ -318,7 +339,7 @@ function drawPig(c,p,o={}){ // p: {m,d}; 中心在原点，半径 R
  if(o.wet){el(c,-10,-13,4,6,'#c9f1ff');el(c,12,2,3,5,'#c9f1ff')}
 }
 function drawFarmer(c,f){
- const hell=f.k!=='old'&&f.k!=='santa',boss=f.k==='hell',santa=f.k==='santa',rage=!!mad(),m=f.mudT>0,skin=rage?'#ef5a43':hell?'#eba27a':'#f2bd95',shirt=m?'#7a4b2a':boss||santa?'#d8362a':hell?'#3f9a6b':'#f4efe0',ov=m?'#54301a':boss?'#263c68':santa?'#b3241c':hell?'#8a5a34':'#4f7fb5',st=sin(f.walk*.16);
+ const hell=f.k!=='old'&&f.k!=='santa',boss=f.k==='hell',santa=f.k==='santa',rage=!!mad()&&!f.nap,m=f.mudT>0,skin=rage?'#ef5a43':hell?'#eba27a':'#f2bd95',shirt=m?'#7a4b2a':boss||santa?'#d8362a':hell?'#3f9a6b':'#f4efe0',ov=m?'#54301a':boss?'#263c68':santa?'#b3241c':hell?'#8a5a34':'#4f7fb5',st=sin(f.walk*.16);
  c.save();c.translate(f.x,f.y);el(c,0,2,26,8,'rgba(42,90,32,.333)');
  if(f.s==='slip'){c.translate(0,-10);c.rotate(-1.45*f.dir)}
  const wd=f.s==='wind',k=boss?1.12:1;if(wd&&f.atk==='charge')c.translate(sin(S.t*50)*2,0);
@@ -332,7 +353,7 @@ function drawFarmer(c,f){
  // 头
  rr(c,-16,-84,33,31,13,skin);el(c,17,-67,6,5,rage?'#d23c2a':hell?'#d9845c':'#e59f78');
  c.strokeStyle=c.fillStyle='#2b1a12';c.lineWidth=3;c.lineCap='round';
- const nap=f.k==='old'&&(S.i===0||S.L.tut)&&!rage&&(f.s==='walk'||f.s==='cool')&&f.t>.6;
+ const nap=f.k==='old'&&(f.nap||S.L.tut)&&!rage&&(f.s==='walk'||f.s==='cool')&&f.t>.6;
  if(nap){c.beginPath();c.moveTo(-1,-72);c.lineTo(5,-71);c.moveTo(10,-71);c.lineTo(15,-72);c.stroke()}
  else if(f.s==='slip'){c.lineWidth=2.4;for(const x of[2,12]){c.beginPath();c.moveTo(x-3,-75);c.lineTo(x+3,-69);c.moveTo(x+3,-75);c.lineTo(x-3,-69);c.stroke()}}
  else{el(c,3,-71,4,4.4,'#fff');el(c,12,-71,4,4.4,'#fff');el(c,4.5,-70.5,2,2.4,'#2b1a12');el(c,13.5,-70.5,2,2.4,'#2b1a12');if(hell||rage||wd){c.beginPath();c.moveTo(-3,-80);c.lineTo(6,-76);c.moveTo(18,-80);c.lineTo(10,-76);c.stroke()}}
@@ -374,14 +395,15 @@ function dark(c){ // 黑夜：只看得清手电筒照到的地方
  if(!nc)nc=newCanvas();const n=nc,k=.5;if(n.width!==(W*k|0)||n.height!==(H*k|0)){n.width=W*k|0;n.height=H*k|0}const x=n.getContext('2d');x.setTransform(k,0,0,k,0,0);x.globalCompositeOperation='source-over';x.clearRect(0,0,W,H);x.fillStyle='rgba(11,20,64,.8)';x.fillRect(0,0,W,H);x.globalCompositeOperation='destination-out';
  const hole=(a,b,q,v)=>{const l=x.createRadialGradient(a,b,0,a,b,q);l.addColorStop(0,`rgba(0,0,0,${v})`);l.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=l};
  hole(S.pig.x,S.pig.y-12,95,.85);x.fillRect(0,0,W,H);
- for(const f of S.fs){hole(f.x,f.y-30,60,.8);x.fillRect(0,0,W,H);if(f.s==='slip')continue;hole(f.x,f.y-18,290,1);x.beginPath();x.moveTo(f.x,f.y-18);x.arc(f.x,f.y-18,272,f.look-.47,f.look+.47);x.fill()}
+ for(const q of S.apples)if(!q.got){hole(q.x,q.y-8,34,.7);x.fillRect(0,0,W,H)}
+ for(const f of S.fs){hole(f.x,f.y-30,60,.8);x.fillRect(0,0,W,H);if(f.s==='slip'||f.nap)continue;hole(f.x,f.y-18,290,1);x.beginPath();x.moveTo(f.x,f.y-18);x.arc(f.x,f.y-18,272,f.look-.47,f.look+.47);x.fill()}
  c.drawImage(n,0,0,W,H);
- for(const f of S.fs)if(f.s!=='slip'){const l=c.createRadialGradient(f.x,f.y-18,0,f.x,f.y-18,272);l.addColorStop(0,f.mem>0?'rgba(255,106,74,.533)':'rgba(255,226,122,.533)');l.addColorStop(1,f.mem>0?'rgba(255,106,74,.133)':'rgba(255,226,122,.133)');c.fillStyle=l;c.beginPath();c.moveTo(f.x,f.y-18);c.arc(f.x,f.y-18,258,f.look-.47,f.look+.47);c.fill()}
+ for(const f of S.fs)if(f.s!=='slip'&&!f.nap){const l=c.createRadialGradient(f.x,f.y-18,0,f.x,f.y-18,272);l.addColorStop(0,f.mem>0?'rgba(255,106,74,.533)':'rgba(255,226,122,.533)');l.addColorStop(1,f.mem>0?'rgba(255,106,74,.133)':'rgba(255,226,122,.133)');c.fillStyle=l;c.beginPath();c.moveTo(f.x,f.y-18);c.arc(f.x,f.y-18,258,f.look-.47,f.look+.47);c.fill()}
  for(let i=0;i<12;i++){const a=.5+.5*sin(S.t*2+i*2);c.globalAlpha=a;el(c,(i*67+sin(S.t*.4+i)*24)%W,T+60+(i*113%(H-T-90))+cos(S.t*.5+i)*14,2.4,2.4,'#e8ff8a')}c.globalAlpha=1}
 let nc;
 function weather(c){
  const id=TB[S.L.theme]||S.L.theme,t=S.t+S.pt*.001,ice=S.L.ice;
- if(S.L.rain){const v=rainAt();if(v){c.fillStyle=ice?(v===2?'rgba(255,255,255,.439)':'rgba(93,122,148,.267)'):v===2?'rgba(27,52,74,.227)':'rgba(27,52,74,.133)';c.fillRect(-20,-20,W+40,H+40)}if(v===2){c.strokeStyle=ice?'rgba(255,255,255,.867)':'rgba(213,241,255,.6)';c.lineWidth=ice?4:2;c.lineCap='round';c.beginPath();for(let i=0;i<70;i++){const x=(i*97+t*(ice?620:140))%(W+40)-20,y=(i*211+t*(ice?300:900))%(H+40)-20;c.moveTo(x,y);c.lineTo(x-(ice?13:4),y+(ice?-6:18))}c.stroke();if(!ice&&S.t%10.5<6.62){c.fillStyle='rgba(255,255,255,.467)';c.fillRect(-20,-20,W+40,H+40)}}}
+ if(S.L.rain){const v=rainAt();if(v){c.fillStyle=ice?(v===2?'rgba(255,255,255,.439)':'rgba(93,122,148,.267)'):v===2?'rgba(27,52,74,.227)':'rgba(27,52,74,.133)';c.fillRect(-20,-20,W+40,H+40)}if(v===2){c.strokeStyle=ice?'rgba(255,255,255,.867)':'rgba(213,241,255,.6)';c.lineWidth=ice?4:2;c.lineCap='round';c.beginPath();for(let i=0;i<70;i++){const x=(i*97+t*(ice?620:140))%(W+40)-20,y=(i*211+t*(ice?300:900))%(H+40)-20;c.moveTo(x,y);c.lineTo(x-(ice?13:4),y+(ice?-6:18))}c.stroke();if(!ice&&S.t%(S.L.hard?10.5:12)<(S.L.hard?6.62:9.12)){c.fillStyle='rgba(255,255,255,.467)';c.fillRect(-20,-20,W+40,H+40)}}}
  if(id==='snow')for(let i=0;i<44;i++){const q=1.5+i%4*.8;el(c,(i*83+sin(t+i)*18+W)%W,(i*137+t*(28+i%5*9))%H,q,q,i%2?'#fff':'#b6d2e6')}
  if(id==='autumn')for(let i=0;i<9;i++)el(c,(i*71+t*16+sin(t*1.4+i)*22)%W,(i*149+t*34)%H,6,3,['#d8562a','#e88a2a','#b8402a'][i%3],t*1.5+i);
  if(id==='sun'){const l=c.createRadialGradient(120,60,20,120,60,H*.8);l.addColorStop(0,'rgba(255,246,176,.4)');l.addColorStop(1,'rgba(255,138,0,.094)');c.fillStyle=l;c.fillRect(-20,-20,W+40,H+40)}
@@ -398,6 +420,26 @@ function warnings(c,f){
   if(f.atk==='charge'){c.fillStyle=on?'#ff4a36':'#ff9a4a';c.translate(f.x,f.y);c.rotate(f.a);const l=S.L.cv*.7;for(let i=0;i<5;i++){const u=30+i*(l-30)/5;poly(c,on?'#ff4a36':'#ff9a4a',u,-20,u+22,0,u,20,u+9,0)}}
   c.restore();
  }
+}
+function napRing(c,f){ // 睡着的农夫能听到的范围，快醒时圈会变红
+ if(!f.nap||f.s!=='walk')return;const u=clamp(f.al,0,1);
+ c.globalAlpha=.16+u*.2;el(c,f.x,f.y,NAP,NAP,u>.5?'#ff4a36':'#fff');c.globalAlpha=.8;c.strokeStyle=u>0?'#ff4a36':'#fff';c.lineWidth=3;dash(c,[7,8]);c.beginPath();oval(c,f.x,f.y,NAP,NAP);c.stroke();dash(c,[]);
+ if(u>0){c.globalAlpha=1;c.lineWidth=6;c.lineCap='round';c.beginPath();c.arc(f.x,f.y,NAP,-PI/2,-PI/2+TAU*u);c.stroke()}c.globalAlpha=1;
+}
+function drawApple(c,x,y,r,on=true){ // on=false 是还没拿到的灰色空位
+ if(!on){el(c,x,y,r*.95,r*.85,'rgba(0,0,0,.25)');return}
+ el(c,x-r*.36,y,r*.72,r*.86,'#e23b2e');el(c,x+r*.36,y,r*.72,r*.86,'#e23b2e');
+ el(c,x-r*.5,y-r*.3,r*.2,r*.28,'#ff9a8a',.5);c.strokeStyle='#5a3419';c.lineWidth=r*.2;c.lineCap='round';c.beginPath();c.moveTo(x,y-r*.55);c.lineTo(x+r*.12,y-r*1.15);c.stroke();el(c,x+r*.5,y-r*1.05,r*.42,r*.2,'#6fc04a',-.4);
+}
+function drawHeart(c,x,y,r,on){const k=on?'#ff5a6e':'rgba(0,0,0,.3)';c.fillStyle=k;c.beginPath();c.moveTo(x,y+r);c.quadraticCurveTo(x-r*1.5,y-r*.1,x-r*.9,y-r*.75);c.quadraticCurveTo(x-r*.3,y-r*1.15,x,y-r*.4);c.quadraticCurveTo(x+r*.3,y-r*1.15,x+r*.9,y-r*.75);c.quadraticCurveTo(x+r*1.5,y-r*.1,x,y+r);c.fill()}
+function fingerView(c){ // 手指盖住小猪时，在手指上方开一个小窗，看得到小猪和脚下是不是泥
+ const p=S.pig;if(!drag||S.phase!=='play'){S.cover=0;return}
+ const x=drag.x/K-OX,y=drag.y/K-OY,py=p.y-17,on=abs(x-p.x)<55&&py>y-42&&py<y+110;S.cover=clamp((S.cover||0)+(on?.08:-.12),0,1);if(S.cover<.3)return;
+ const r=46,cx=clamp(x,r+10,W-r-10),up=y-118>T-10,cy=up?y-118:y+150,z=min(1,(S.cover-.3)*3),q=TH[S.L.theme];
+ c.save();c.globalAlpha=z;el(c,cx,cy,r+5,r+5,'#fff');c.save();c.beginPath();c.arc(cx,cy,r,0,TAU);c.clip();c.fillStyle=inPool(p.x,p.y)?'#6b4023':q.g[0];c.fillRect(cx-r,cy-r,r*2,r*2);c.translate(cx,cy+2);
+ drawPig(c,p,{wet:p.wet>0,sad:p.wet>0,happy:p.face>0||p.roll>.5,ring:S.part?S.tv:null});c.restore();
+ if(S.part&&S.rub<=0&&inPool(p.x,p.y)){const b=butt(),a=atan2(b[1],b[0]);c.translate(cx,cy);c.rotate(a);poly(c,'#3b2114',r-4,-15,r+20,0,r-4,15);poly(c,'#ff9eb0',r,-9,r+14,0,r,9)}
+ c.restore();
 }
 function lobMarks(c){
  for(const o of S.lobs)if(!o.done){const t=o.t/o.d;c.globalAlpha=.35;el(c,o.x,o.y,o.r,o.r*.76,'#1b86c9');c.globalAlpha=.6;el(c,o.x,o.y,o.r*t,o.r*.76*t,'#8fdcff');c.globalAlpha=1;c.strokeStyle=S.L.ice?'#1674b8':'#fff';c.lineWidth=3;c.beginPath();oval(c,o.x,o.y,o.r,o.r*.76,0,0,TAU);c.stroke()}
@@ -425,9 +467,18 @@ function hud(c){
  const v=prog(),r=!!mad();shown=lerp(shown,v,.15);if(abs(shown-v)>.6)shown=v;const x=22,y=HY,w=W-44,h=25;
  rr(c,x-4,y-4,w+8,h+10,17,'#3b2114');rr(c,x,y,w,h,13,r&&sin(S.t*12)>0?'#ff7a66':'#ffc4cf');
  c.save();c.beginPath();box(c,x,y,w,h,13);c.clip();c.fillStyle='#6b4023';c.beginPath();c.moveTo(x,y+h);c.lineTo(x,y);const e=x+w*shown;c.lineTo(e-3,y);for(let i=0;i<=h;i+=3)c.lineTo(e+sin(i*.5+S.t*6)*3,y+i);c.lineTo(x,y+h);c.fill();c.fillStyle='#8a5932';c.fillRect(x,y+4,max(0,e-x-6),5);c.restore();
- const k=x+w*RAGE;c.fillStyle='#d8362a';c.fillRect(k-1.5,y-2,3,h+4);
+ const k=x+w*RAGE;c.fillStyle='#d8362a';c.fillRect(k-1.5,y-2,3,h+4);if(!S.L.hard)for(let i=1;i<4;i++){c.fillStyle=(S.qt||0)>=i?'#ffd94a':'rgba(59,33,20,.35)';c.fillRect(x+w*i/4-1.5,y+3,3,h-6)}
  label(c,`${v*100|0}%`,W/2,y+h/2+1,20,'#fff');
- label(c,S.phase==='win'?'全身滚满啦！':r?S.hold>0?'泥少滚得慢，先躲！':`还差${S.part[0]}，被冲到就失败！`:S.L.tut?(S.part?`只差${S.part[0]}了`:'教学关'):lvName(S.i),W/2,y+h+23,17,r?'#ffd94a':'#fff',r?'#a51b12':'#3b2114');
+ label(c,S.phase==='win'?'全身滚满啦！':r?S.hold>0?'泥少滚得慢，先躲！':S.L.hard?`还差${S.part[0]}，被冲到就失败！`:`还差${S.part[0]}，小心水柱`:S.part?`只差${S.part[0]}了`:S.L.tut?'第 1 关 教学':lvName(S.i),W/2,y+h+23,17,r?'#ffd94a':'#fff',r?'#a51b12':'#3b2114');
+}
+function dragPad(c){ // 拖动区：手指放在这里拖，就不会挡住小猪
+ const py=B+20,ph=H-BOT+16-py,pc=S.L.night?'#0b1440':TH[S.L.theme].tuft;rr(c,10,py,W-20,ph,26,fade(pc,.55));c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=2.5;dash(c,[9,8]);c.beginPath();box(c,14,py+4,W-28,ph-8,22);c.stroke();dash(c,[]);
+ const my=py+ph/2-9;for(const s of[-1,1])poly(c,'rgba(255,255,255,.8)',W/2+s*34,my-9,W/2+s*50,my,W/2+s*34,my+9);el(c,W/2,my,17,17,'rgba(255,255,255,.35)');el(c,W/2,my,10,10,'rgba(255,255,255,.85)');
+ text(c,'手指放在这里拖，不会挡住小猪',W/2,py+ph-19,15,'rgba(255,255,255,.95)');
+}
+function counters(c){ // 右上角胶囊左边：苹果；最后一步时：剩几颗心
+ for(let i=0;i<S.L.apples.length;i++)drawApple(c,132+i*32,CY+2,12,i<S.got);
+ if(S.part&&!S.L.hard)for(let i=0;i<S.L.hp;i++)drawHeart(c,34+i*24,HY+49,9,i<S.hp);
 }
 function draw(){
  const c=g,p=S.pig;c.setTransform(SC,0,0,SC,OX*SC,OY*SC);c.drawImage(bg,0,0,W,H);
@@ -435,14 +486,14 @@ function draw(){
  for(const q of S.pools)drawPool(c,q);
  for(const o of S.marks){c.globalAlpha=min(.6,o.t*.3);el(c,o.x,o.y,o.r,o.r*.6,'#6b4023')}c.globalAlpha=1;
  if(mad()){c.fillStyle='rgba(140,18,0,.122)';c.fillRect(-20,-20,W+40,H+40)}
- lobMarks(c);if(!S.L.night)for(const f of S.fs)warnings(c,f);for(const f of S.fs)hose(c,f);
- const list=[...S.hay.map(h=>[h.y,()=>drawHay(c,h)]),...S.fs.map(f=>[f.y,()=>drawFarmer(c,f)]),...S.spr.map(q=>[q.y,()=>drawSpr(c,q)]),...(S.dog&&S.dog.s!=='hide'?[[S.dog.y,()=>drawDog(c,S.dog)]]:[]),[p.y+3,()=>{
+ for(const f of S.fs)napRing(c,f);lobMarks(c);if(!S.L.night)for(const f of S.fs)warnings(c,f);for(const f of S.fs)hose(c,f);
+ const list=[...S.hay.map(h=>[h.y,()=>drawHay(c,h)]),...S.fs.map(f=>[f.y,()=>drawFarmer(c,f)]),...S.spr.map(q=>[q.y,()=>drawSpr(c,q)]),...S.apples.filter(q=>!q.got).map(q=>[q.y,()=>{el(c,q.x,q.y+4,13,5,'rgba(42,58,16,.35)');drawApple(c,q.x,q.y-10-abs(sin(S.t*2.6+q.x))*5,14)}]),...(S.dog&&S.dog.s!=='hide'?[[S.dog.y,()=>drawDog(c,S.dog)]]:[]),[p.y+3,()=>{
   el(c,p.x,p.y+5,R*.95,R*.36,'rgba(42,58,16,.4)');c.save();const v=hypot(p.vx,p.vy),hop=p.roll<.4&&v>30?abs(sin(S.t*16))*5:0;c.translate(p.x,p.y-17-hop+p.roll*4);if(p.wet>0)c.translate(sin(S.t*70)*2,0);
-  if(S.phase==='win'){const z=1+min(.5,S.pt);c.scale(z,z)}drawPig(c,p,{wet:p.wet>0,sad:S.phase==='lose'||p.wet>0,happy:p.face>0||S.phase==='win'||p.roll>.5,ring:S.part&&S.phase!=='win'?S.tv:null});c.restore();
+  if(S.phase==='win'){const z=1+min(.5,S.pt);c.scale(z,z)}drawPig(c,p,{wet:p.wet>0,sad:S.phase==='lose'||p.wet>0,happy:p.face>0||S.phase==='win'||p.roll>.5,ring:S.part&&S.phase!=='win'?S.tv:null});if(p.inv>0){c.globalAlpha=.35+.25*sin(S.t*14);el(c,0,0,R+13,R+13,'#bfeeff');c.globalAlpha=1}c.restore();
   if(p.roll>.3){const q=inPool(p.x,p.y);if(q){c.globalAlpha=p.roll;c.strokeStyle='#8a5932';c.lineWidth=5;c.lineCap='round';c.beginPath();oval(c,p.x,p.y+1,R*.95,R*.42,0,.15,PI-.15);c.stroke();c.globalAlpha=1}}
  }]];list.sort((a,b)=>a[0]-b[0]).forEach(o=>o[1]());
  for(const h of S.hay)if(h.k==='tree')drawTree(c,h);
- if(S.L.night&&S.phase!=='win'){dark(c);for(const f of S.fs)warnings(c,f)}
+ if(S.L.night&&S.phase!=='win'){dark(c);for(const f of S.fs)napRing(c,f);for(const f of S.fs)warnings(c,f)}
  for(const q of S.spr)if(q.l)for(const o of[0,PI])drawJet(c,{x:q.x,y:q.y-16,a:q.a+o,l:reach(q.x,q.y-16,q.a+o,q.l)},.6);
  for(const f of S.fs)if(f.jet)drawJet(c,f.jet);
  for(const o of S.lobs)if(!o.done){const t=o.t/o.d,x=lerp(o.sx,o.x,t),y=lerp(o.sy,o.y,t)-sin(t*PI)*130;el(c,x,y+2,13,14,S.L.ice?'#8fb3cc':'#1b86c9');el(c,x,y,13,13,S.L.ice?'#fff':'#4db8f0');el(c,x-4,y-5,4,3,'#fff')}
@@ -452,13 +503,12 @@ function draw(){
  if(S.part&&S.phase==='play'&&mode!=='menu'){if(S.hold>0)holdMarks(c);buttGuide(c)}
  for(const o of S.txt){c.globalAlpha=min(1,(1.15-o.t)*3);const z=o.z*(o.t<.12?.5+o.t/.24:1);label(c,o.s,o.x,o.y-o.t*26,z,o.c)}c.globalAlpha=1;
  if(mode==='menu')return;
- hud(c);
- if(S.phase==='rageIn'){const z=min(1,S.pt*5);c.fillStyle='#d8362a';c.save();c.translate(W/2,H*.45);c.rotate(-.05);c.fillRect(-W,-52*z,W*2,104*z);if(z===1){label(c,S.L.tut?`最后一步：${S.part[0]}`:'农夫暴怒了！',0,-14,S.L.tut?38:44,'#fff','#7a120b');label(c,S.L.tut?'它在哪边，就往哪边滚':`把${S.part[0]}压进泥里，别被冲到`,0,28,20,'#ffd94a','#7a120b')}c.restore()}
- if(S.phase==='intro'){const z=min(1,S.pt*6);c.save();c.translate(W/2,H*.4);c.fillStyle=S.L.c;c.fillRect(-W,-58*z,W*2,116*z);if(z===1){label(c,lvName(S.i),0,-16,S.i>10?36:40,'#fff');label(c,S.L.tip,0,30,18,'#ffd94a')}c.restore()}
+ hud(c);if(mode==='play'){dragPad(c);counters(c);fingerView(c)}
+ if(S.phase==='rageIn'){const z=min(1,S.pt*5);c.fillStyle=mad()?'#d8362a':S.L.c;c.save();c.translate(W/2,H*.45);c.rotate(-.05);c.fillRect(-W,-52*z,W*2,104*z);if(z===1){label(c,!mad()?`最后一步：${S.part[0]}`:'农夫暴怒了！',0,-14,!mad()?38:44,'#fff','#7a120b');label(c,!mad()?'它在哪边，就往哪边滚':`把${S.part[0]}压进泥里，`+(S.L.hard?'别被冲到':'小心水柱'),0,28,20,'#ffd94a','#7a120b')}c.restore()}
+ if(S.phase==='intro'){const z=min(1,S.pt*6);c.save();c.translate(W/2,H*.4);c.fillStyle=S.L.c;c.fillRect(-W,-58*z,W*2,116*z);if(z===1){label(c,lvName(S.i),0,-16,S.i>=MAIN?34:40,'#fff');label(c,tired(S.i)?'农夫今天有点累，动作变慢了':S.L.tip,0,30,18,'#ffd94a')}c.restore()}
  if(S.L.tut&&S.phase==='play'){const y=B-58,st=S.part?4:S.ts||0;rr(c,18,y-38,W-36,80,20,'#3b2114');rr(c,22,y-34,W-44,72,17,'#fff');c.font=`20px ${F}`;c.textAlign='center';c.textBaseline='middle';c.fillStyle='#3b2114';{const s=tutText(),q=min(1,(W-60)/c.measureText(s).width);c.font=`${20*q}px ${F}`;c.fillText(s,W/2,y-8)};for(let i=0;i<5;i++)el(c,W/2-44+i*22,y+20,i===st?6.5:5,i===st?6.5:5,i<=st?'#e8708a':'#e6d8cc');
   if(st===0||(st===4&&!inPool(S.pig.x,S.pig.y))){const q=S.pools[0],b=abs(sin(S.t*4))*10;poly(c,'#3b2114',q.x-24,q.y-68-b,q.x+24,q.y-68-b,q.x,q.y-34-b);poly(c,'#ffd94a',q.x-16,q.y-63-b,q.x+16,q.y-63-b,q.x,q.y-41-b)}}
- if(S.hint===1&&S.phase==='play'){const a=S.pt*2.4,x=W/2+cos(a)*52,y=H*.7+sin(a)*22;label(c,'按住屏幕拖动小猪，去泥里打滚',W/2,H*.7-66,21,'#fff');c.strokeStyle='rgba(255,255,255,.667)';c.lineWidth=5;dash(c,[2,12]);c.beginPath();oval(c,W/2,H*.7,52,22,0,0,TAU);c.stroke();dash(c,[]);c.save();c.translate(x,y);rr(c,-9,-4,18,44,9,'#3b2114');rr(c,-6,-1,12,38,6,'#fff');c.restore()}
- else if(S.tip&&S.phase==='play')label(c,S.tip[0],W/2,T+34,20,'#fff','#a51b12');
+ if(S.tip&&S.phase==='play')label(c,S.tip[0],W/2,T+34,20,'#fff','#a51b12');
 }
 
 // ---------- 菜单和结算（都画在画布上） ----------
@@ -486,47 +536,58 @@ function icons(c){
   else{c.moveTo(16,9);c.quadraticCurveTo(18,12,16,15);c.moveTo(19,6);c.quadraticCurveTo(23,12,19,18)}});
  if(mode==='play')iconBtn(c,'home',82,menu,c=>{c.moveTo(4,11);c.lineTo(12,4);c.lineTo(20,11);c.lineTo(20,20);c.lineTo(15,20);c.lineTo(15,14);c.lineTo(9,14);c.lineTo(9,20);c.lineTo(4,20);c.closePath()});
 }
-const TILE=[0,1,2,3,4,5,6,7,8,9,11,12,13,14,15];
+let page=0;
+const open=i=>testing||i===0||i>=MAIN||!!save.done[i-1]||!!save.done[i]; // 开发版和体验版不锁关，方便试玩
+function arrow(c,id,x,y,s,fn){const d=hot(id,x-24,y-24,48,48,fn)?2:0;el(c,x,y+d,17,17,'#f3e6d8');poly(c,INK,x-s*4,y+d-8,x+s*7,y+d,x-s*4,y+d+8)}
 function drawMenu(c){
  const ty=HY+44;c.lineJoin='round';c.font=`80px ${F}`;c.textAlign='center';c.textBaseline='middle';c.strokeStyle='#6b4023';c.lineWidth=12;c.strokeText('小泥猪',W/2,ty);c.fillStyle='#fff';c.fillText('小泥猪',W/2,ty);
  rr(c,W/2-108,ty+52,216,37,18,'#fff');text(c,'躲开农夫，滚满一身泥',W/2,ty+71,19,INK);
- const i=nextLv(),fresh=!save.tries.some(Boolean),gap=8,x0=40,w=320,ph=302,y0=H-BOT-ph,tw=(w-16-gap*4)/5,th=58;
- bigBtn(c,'go',y0-14-72,66,{...SUN,s:'开始捣蛋',sub:fresh?'先花半分钟学打滚':save.time[i]?'全部通关！再战全员出动':lvName(i)},()=>play(fresh?10:i));
- rr(c,x0,y0,w,ph,22,'#fff');
- let y=y0+10;const d=hot('t10',x0+8,y,w-16,46,()=>play(10))?2:0;rr(c,x0+8,y+d,w-16,46,14,LV[10].c);tileText(c,'教学关：怎么滚满全身',W/2,y+d+23,19);if(save.time[10])tick1(c,x0+w-14,y+4);
- y+=46+gap;
- TILE.forEach((k,n)=>{
-  if(n===10){text(c,'高手关：敢不敢混着来',W/2,y+3*(th+gap)-th+4,16,'#8c1712')}
-  const row=n/5|0,x=x0+8+(n%5)*(tw+gap),yy=y+row*(th+gap)+(row===2?30:0),q=hot('t'+k,x,yy,tw,th,()=>play(k))?2:0;
-  rr(c,x,yy+q,tw,th,14,LV[k].c);tileText(c,k<10?k+1:'★',x+tw/2,yy+q+20,24);tileText(c,LV[k].s,x+tw/2,yy+q+43,13);if(save.time[k])tick1(c,x+tw-5,yy+4)});
+ const i=nextLv(),fresh=!save.tries.some(Boolean),gap=8,x0=24,w=W-48,ph=248,y0=H-BOT-ph,tw=(w-20-gap*4)/5,th=70,ch=CH[page],from=page*10,big=page*10>=MAIN;
+ bigBtn(c,'go',y0-14-72,66,{...SUN,s:fresh?'开始捣蛋':'继续捣蛋',sub:fresh?'先花半分钟学打滚':save.done[MAIN-1]?'全部通关！再玩一次最后一关':lvName(i)},()=>play(i));
+ rr(c,x0,y0,w,ph,22,'#fff');text(c,big?ch.name:`第 ${page+1} 章 ${ch.name}`,W/2,y0+29,22,ch.c);
+ if(page>0)arrow(c,'prev',x0+30,y0+29,-1,()=>page--);if(page<CH.length-1)arrow(c,'next',x0+w-30,y0+29,1,()=>page++);
+ for(let n=0;n<10;n++){
+  const k=from+n,L=LV[k],ok=open(k),lit=ok&&(k===0||k>=MAIN||save.done[k-1]||save.done[k]),x=x0+10+(n%5)*(tw+gap),y=y0+56+(n/5|0)*(th+gap),q=ok&&hot('t'+k,x,y,tw,th,()=>play(k))?2:0;
+  rr(c,x,y+q,tw,th,14,lit?ch.c:'#c9bdb2');
+  if(big){tileText(c,'★',x+tw/2,y+q+24,24);tileText(c,L.s,x+tw/2,y+q+50,15);if(save.done[k]===1)check(c,x+tw-5,y+4);continue}
+  tileText(c,k+1,x+tw/2,y+q+26,L.boss?30:26);
+  if(!L.apples.length){if(save.done[k])check(c,x+tw/2,y+q+53)}else for(let a=0;a<3;a++)drawApple(c,x+tw/2-17+a*17,y+q+54,7,a<save.star[k]);
+  if(L.boss)label(c,'！',x+tw-7,y+q+8,22,'#ffd94a');
+ }
+ const all=save.star.reduce((a,b)=>a+b,0),yy=y0+ph-18;
+ if(big)text(c,'最后一步一次都不能被冲到，敢来吗',W/2,yy,15,'#8c1712');else{drawApple(c,W/2-46,yy,9);text(c,`${all} / ${(MAIN-1)*3}`,W/2+12,yy,17,INK)}
 }
 function tileText(c,s,x,y,z){text(c,s,x,y+2,z,'rgba(0,0,0,.4)');text(c,s,x,y,z,'#fff')}
-function tick1(c,x,y){el(c,x,y,10,10,'#ffd94a');c.strokeStyle=INK;c.lineWidth=3;c.lineCap='butt';c.lineJoin='miter';c.beginPath();c.moveTo(x-5,y);c.lineTo(x-1,y+4);c.lineTo(x+5,y-3);c.stroke()}
+function check(c,x,y){el(c,x,y,10,10,'#ffd94a');c.strokeStyle=INK;c.lineWidth=3;c.lineCap='butt';c.lineJoin='miter';c.beginPath();c.moveTo(x-5,y);c.lineTo(x-1,y+4);c.lineTo(x+5,y-3);c.stroke()}
 
 function facing(part){let b=-9,m;for(let y=0;y<TAU;y+=.2)for(let t=-1.5;t<=1.5;t+=.25){const q=mul(rot(1,0,0,t),upright(y)),v=ap(q,part),k=(v[1]+v[2])*.7071-abs(t)*.12;if(k>b)b=k,m=q}return m}
 function finish(ok){
- setMode('end',hush);const i=S.i,v=prog(),pc=ok?100:min(99,v*100|0);if(ok)save.time[i]=save.time[i]?min(save.time[i],S.t):S.t;save.best[i]=max(save.best[i]||0,pc);store();
- const nk=i===10?nextLv():i===9?11:i+1,nx=ok&&i!==15;
- end={ok,pc,m:ok?upright(1.2):facing(S.tv),
-  title:ok?(i>10?`高手！\n${LV[i].name}被你拿下`:i===10?'出师了！\n一点粉色都没剩':i===9?'地狱农夫\n被你气哭了':pick(['捣蛋得逞！','农夫气炸了！','全身都是泥！'])):S.part[0]==='猪屁股'?`只差${S.rage>.5?'半':'一'}个\n猪屁股没滚到！`:`就差一点点！\n${S.part[0]}没滚到`,
-  line:ok?`用时 ${S.t.toFixed(1)} 秒，捣蛋 ${S.mis} 次${save.tries[i]>1?`，第 ${save.tries[i]} 次挑战终于成功`:''}`:`第 ${save.tries[i]} 次挑战，捣蛋 ${S.mis} 次，最高 ${save.best[i]}%\n技巧：往箭头那边滚，压住后来回蹭`,
-  go:nx?`下一关：${LV[nk].name}`:'再来一局',hell:i>7&&i!==10&&nx,next:nx?nk:i};
+ setMode('end',hush);const i=S.i,L=S.L,v=prog(),pc=ok?100:min(99,v*100|0),nx=ok&&i!==MAIN-1&&i<LV.length-1,skip=!ok&&i<MAIN-1&&save.lost[i]>=2&&!save.done[i];
+ if(ok){save.time[i]=save.time[i]?min(save.time[i],S.t):S.t;save.done[i]=1;save.lost[i]=0;save.star[i]=max(save.star[i],S.got)}else save.lost[i]++;
+ save.best[i]=max(save.best[i],pc);store();
+ end={ok,pc,m:ok?upright(1.2):facing(S.tv),apples:ok&&L.apples.length?S.got:-1,
+  title:ok?(L.hard?`高手！\n${L.name}被你拿下`:L.tut?'出师了！\n一点粉色都没剩':i===MAIN-1?'全部通关！\n农场归你了':L.boss?`第 ${i/10+1|0} 章通关！\n农夫气哭了`:pick(['捣蛋得逞！','农夫气炸了！','全身都是泥！'])):`就差一点点！\n${S.part[0]}没滚到`,
+  line:ok?`用时 ${S.t.toFixed(1)} 秒，捣蛋 ${S.mis} 次`+(L.apples.length&&S.got<3?'\n还有苹果没吃到，可以再来找找':''):L.hard?`第 ${save.tries[i]} 次挑战，最高 ${save.best[i]}%\n技巧：往箭头那边滚，压住后来回蹭`:save.lost[i]>=2?'下一局农夫会慢一点，还多一颗心':'往箭头那边滚，压住后来回蹭',
+  go:nx?(i<MAIN?'下一关':`下一关：${LV[i+1].name}`):'再来一局',hell:L.hard&&nx,next:nx?i+1:i,
+  alt:skip?['跳过这一关',()=>{save.done[i]=2;save.lost[i]=0;store();play(i+1)}]:nx&&S.got<L.apples.length?['再玩一次这一关',()=>play(i)]:null};
 }
 function drawEnd(c){
  const e=end;c.fillStyle=e.ok?'rgba(107,64,35,.85)':'rgba(59,33,20,.8)';c.fillRect(0,0,W,H);
- const hs=e.title.split('\n'),ls=wrap(c,e.line,17,W-48),h=hs.length*45+14+210+14+58+14+ls.length*26+14+64+14+64;
- let y=max(HY,(H-h)/2);
+ const hs=e.title.split('\n'),ls=wrap(c,e.line,17,W-48),z=H<760?.82:1,h=hs.length*45+12+210*z+12+58+10+ls.length*26+12+64+12+64+(e.alt?76:0);
+ let y=max(HY-10,(H-h)/2);
  for(const s of hs){text(c,s,W/2,y+22,min(40,(W-40)/s.length),'#fff');y+=45}
- y+=14;el(c,W/2,y+105,105,105,'#ffd94a');
- c.save();c.translate(W/2,y+111);c.scale(2.2,2.2);el(c,0,R+3,R*.9,6,'#c98f12');drawPig(c,{m:e.m,d:S.pig.d},{happy:e.ok,sad:!e.ok,ring:e.ok?null:S.tv});c.restore();
- y+=224;text(c,e.pc+'%',W/2,y+29,58,'#ffd94a');y+=72;
+ y+=12;el(c,W/2,y+105*z,105*z,105*z,'#ffd94a');
+ c.save();c.translate(W/2,y+111*z);c.scale(2.2*z,2.2*z);el(c,0,R+3,R*.9,6,'#c98f12');drawPig(c,{m:e.m,d:S.pig.d},{happy:e.ok,sad:!e.ok,ring:e.ok?null:S.tv});c.restore();
+ y+=210*z+12;if(e.apples>=0)for(let i=0;i<3;i++)drawApple(c,W/2-66+i*66,y+32,24,i<e.apples);else text(c,e.pc+'%',W/2,y+29,58,'#ffd94a');y+=68;
  for(const s of ls){text(c,s,W/2,y+13,17,'#fff');y+=26}
- y+=14;bigBtn(c,'e1',y,58,{...(e.hell?HELL:SUN),s:e.go},()=>play(e.next));bigBtn(c,'e2',y+78,58,{...PLAIN,s:'回到首页选关'},menu);
+ y+=12;bigBtn(c,'e1',y,58,{...(e.hell?HELL:SUN),s:e.go},()=>play(e.next));y+=76;
+ if(e.alt){bigBtn(c,'e3',y,58,{...PLAIN,s:e.alt[0]},e.alt[1]);y+=76}
+ bigBtn(c,'e2',y,58,{...PLAIN,s:'回到首页选关'},menu);
 }
 let lastI=-1;
-const nextLv=()=>{const n=[0,1,2,3,4,5,6,7,8,9,11,12,13,14,15].find(i=>!save.time[i]);return n??15};
-function play(i){snd.audio();setMode('play',false);reset(i);if(lastI!==i&&i)S.phase='intro';lastI=i;shown=0;save.tries[i]++;store();pig.happy()}
-function menu(){setMode('menu',true);lastI=-1;reset(nextLv());S.hint=0}
+const nextLv=()=>{const n=save.done.findIndex((v,i)=>!v&&i<MAIN);return n<0?MAIN-1:n};
+function play(i){snd.audio();setMode('play',false);reset(i);if(lastI!==i&&!S.L.tut)S.phase='intro';lastI=i;shown=0;save.tries[i]++;store();pig.happy()}
+function menu(){const i=lastI>=0?lastI:nextLv();page=i/10|0;setMode('menu',true);lastI=-1;reset(max(1,min(i,MAIN-1)))}
 
 // ---------- 输入：手指放哪都行，小猪跟着手指的位移走 ----------
 // 每个触点是 {id,x,y}，坐标是屏幕像素
@@ -540,8 +601,8 @@ const input={
  },
  move(t){
   if(tap&&t.id===tap.id){press=at(tap.b,t)?tap.b.id:null;return}
-  if(!drag||t.id!==drag.id||mode!=='play')return;const p=S.pig,s=1.35/K;let x=p.tx+(t.x-drag.x)*s,y=p.ty+(t.y-drag.y)*s;drag.x=t.x;drag.y=t.y;
-  const d=hypot(x-p.x,y-p.y);if(d>80){x=p.x+(x-p.x)/d*80;y=p.y+(y-p.y)/d*80}[p.tx,p.ty]=area(x,y);if(S.hint===1)S.hint=2;
+  if(!drag||t.id!==drag.id||mode!=='play')return;const p=S.pig,s=1.7/K;let x=p.tx+(t.x-drag.x)*s,y=p.ty+(t.y-drag.y)*s;drag.x=t.x;drag.y=t.y;
+  const d=hypot(x-p.x,y-p.y);if(d>80){x=p.x+(x-p.x)/d*80;y=p.y+(y-p.y)/d*80}[p.tx,p.ty]=area(x,y);
  },
  up(t,cancel){
   if(tap&&t.id===tap.id){const b=tap.b;tap=null;press=null;if(!cancel&&at(b,t))b.fn();return}
@@ -560,8 +621,9 @@ function fit(){
  if(S)S.fs.forEach(f=>f.wp=null);
  cv.width=v.w*r|0;cv.height=v.h*r|0;K=w/W;SC=K*r;H=h/K;OX=(v.w-w)/2/K;OY=0;
  const cap=v.capsule;CY=max(26,(cap.top+cap.bottom)/2/K-OY);HY=max(CY+28,cap.bottom/K-OY+10);
- T=HY+(H>800?100:88);BOT=max(28,v.bottom/K-OY+12);B=H-max(26,BOT-10);
- const far=max(0,H-900);T+=far*.4;B-=far*.4; // 特别长的屏幕：场地不再变大，多出来的分给天空和底部，难度才一致
+ T=HY+(H>800?88:76);BOT=max(28,v.bottom/K-OY+12);
+ const pad=clamp(H*.13,86,124);B=H-BOT-pad-4; // 场地下面留出拖动区
+ const far=max(0,B-T-560);T+=far*.4;B-=far*.6; // 特别长的屏幕：场地不再变大，难度才一致
  paintBg();
  if(S){const m=y=>T+(y-oldT)*(B-T)/(oldB-oldT);for(const o of[S.pig,...S.fs,...S.pools,...S.hay,...S.lobs,...S.spr,...(S.dog?[S.dog]:[])])o.y=m(o.y);S.pig.ty=m(S.pig.ty)}
 }
@@ -572,9 +634,9 @@ function tick(dt){
 }
 function sound(){
  if(!snd.ready())return;const on=mode==='play'&&S.phase==='play',p=S.pig,over=S.phase==='win'||S.phase==='lose';
- const fast=on&&(mad()||S.L.night&&S.fs[0].mem>0);
+ const fast=on&&(mad()||S.L.night&&S.fs.some(f=>!f.nap&&f.mem>0));
  snd.levels(on&&p.roll>.3?min(.6,hypot(p.vx,p.vy)/320):0,on?S.fs.some(f=>f.jet)?.28:S.spr.some(q=>q.l)||rainAt()===2?.09:0:0,mode==='play'&&over||mode==='end'?0:mode==='menu'?.45:.68);
- snd.music(mode==='end'||over?null:mode==='menu'?0:S.i,fast,fast&&S.hold>0);
+ snd.music(mode==='end'||over?null:mode==='menu'?0:S.L.song,fast,fast&&S.hold>0);
 }
 function paint(){
  const c=g,edge=OX>0||OY>0;
@@ -591,4 +653,4 @@ function frame(){
 }
 function start(){snd.setMute(save.mute);fit();menu();bind(input);snd.audio();last=Date.now();requestAnimationFrame(frame)}
 
-module.exports={start,play,menu,tick,paint,bot,prog,LV,save,get S(){return S},get mode(){return mode},get buttons(){return btns},get field(){return[T,B,H]},set field(v){[T,B,H]=v}};
+module.exports={start,play,menu,tick,paint,bot,prog,LV,save,get S(){return S},get mode(){return mode},set page(v){page=v},get buttons(){return btns},get field(){return[T,B,H]},set field(v){[T,B,H]=v}};

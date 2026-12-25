@@ -21,6 +21,9 @@ function writeSave(o){wx.setStorage({key:KEY,data:o,fail(){}})}
 function vibrate(p){const long=Array.isArray(p);(long?wx.vibrateLong:wx.vibrateShort)(long?{fail(){}}:{type:'medium',fail(){}})}
 const createAudio=()=>wx.createWebAudioContext?wx.createWebAudioContext():null; // 基础库 2.19.0 起支持，更低版本没有声音
 
+// 只有正式版才按顺序解锁关卡；开发版、体验版和模拟器里全部打开，方便试玩
+let testing=false;try{testing=wx.getAccountInfoSync().miniProgram.envVersion!=='release'}catch(e){}
+
 function bind(on){
  const each=fn=>e=>{for(const t of e.changedTouches)fn({id:t.identifier,x:t.clientX,y:t.clientY})};
  wx.onTouchStart(each(on.down));wx.onTouchMove(each(on.move));
@@ -30,4 +33,4 @@ function bind(on){
  if(wx.onWindowResize)wx.onWindowResize(on.resize);
  if(wx.onKeyDown){wx.onKeyDown(e=>on.key(e.key,true));wx.onKeyUp(e=>on.key(e.key,false))}
 }
-module.exports={canvas,newCanvas,font,screen,readSave,writeSave,vibrate,createAudio,bind};
+module.exports={canvas,newCanvas,font,screen,readSave,writeSave,vibrate,createAudio,bind,testing};
