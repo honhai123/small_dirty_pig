@@ -33,6 +33,10 @@
 
 开发者工具、预览和体验版里所有关卡都能直接点；正式版要按顺序解锁。
 
+## 场景玩法
+
+每种场景有一个专属玩法，写在 `js/levels.js` 每一关的“机关”里，可以随意组合：`leaf` 藏身草堆、`valve` 水阀浇泥坑、`pit:2` 引农夫浇泥坑、`dog`+`ball` 踢球引狗、`chase` 轮流晒干的泥潭、`rain` 雨后泥坑、`ice` 雪球撞冰、`wind2` 大风吹帽子、`night`+`flies` 萤火虫照明。规则在 `js/main.js` 的“场景玩法”一节。
+
 ## 素材来源
 
 - 猪叫：Freesound 的 tompallant #257858、MatiasEzcurra #147240、JarredGibb #233151，作者标注 CC0。
