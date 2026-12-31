@@ -2,6 +2,7 @@
   "description": "小泥猪微信小游戏",
   "compileType": "game",
   "appid": "touristappid",
+  "cloudfunctionRoot": "cloudfunctions/",
   "projectname": "small_dirty_pig",
   "setting": {
     "urlCheck": true,
@@ -14,7 +15,8 @@
     "ignore": [
       { "type": "file", "value": "README.md" },
       { "type": "file", "value": ".gitignore" },
-      { "type": "folder", "value": "tools" }
+      { "type": "folder", "value": "tools" },
+      { "type": "folder", "value": "cloudfunctions" }
     ],
     "include": []
   }

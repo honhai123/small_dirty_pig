@@ -3,7 +3,8 @@
 const {PI,sin,cos,hypot,min,max,abs,sqrt,atan2,rnd,TAU,clamp,lerp,pick}=require('./util');
 const {LV,CH,MAIN,TEACH,lvName,ASSIST,BIG,NAP,RAGE,R,VMAX,VEASY}=require('./levels');
 const {N,PT,PARTS,dot,ap,mul,rot,upright,ease}=require('./body');
-const {canvas:cv,newCanvas,font:F,screen,readSave,writeSave,vibrate,bind,testing}=require('./platform');
+const {canvas:cv,newCanvas,font:F,screen,readSave,writeSave,vibrate,bind,testing,snapshot,share,shareMenu}=require('./platform');
+const rank=require('./rank');
 const snd=require('./sound'),{pig,sfx,tone}=snd;
 
 const g=cv.getContext('2d'),W=400; // 画面固定按 400 宽来画，再整体缩放到屏幕
@@ -14,7 +15,7 @@ let K=1,OX=0,OY=0,HY=20,CY=32; // K 画面单位 → 屏幕像素；OX/OY 左上
 // star 每关最多拿到几个苹果，done 过关（1 过关 2 跳过），lost 连续失败几次，tries / best / time 是次数、最高进度、最快用时
 const KEYS=['star','done','lost','tries','best','time'];
 function load(o){
- const n={v:3,mute:!!(o&&o.mute),know:{...(o&&o.know)}};for(const k of KEYS)n[k]=LV.map(()=>0);if(!o)return n;
+ const n={v:3,mute:!!(o&&o.mute),know:{...(o&&o.know)},rank:{p:'',n:0,...(o&&o.rank)}};for(const k of KEYS)n[k]=LV.map(()=>0);if(!o)return n;
  if(o.v===3){for(const k of KEYS)(o[k]||[]).forEach((v,i)=>{if(i<LV.length)n[k][i]=+v||0});return n}
  [5,6,7,8,9,11,12,13,14,15].forEach((a,j)=>{for(const k of['tries','best','time'])n[k][MAIN+j]=+(o[k]||[])[a]||0;n.done[MAIN+j]=n.time[MAIN+j]?1:0}); // 旧版的后五关和高手关搬到现在的高手关
  return n;
@@ -596,11 +597,13 @@ function draw(){
 const INK='#3b2114';
 let btns=[],press=null,end=null; // btns 是当前画面上能点的按钮，每帧重建
 function hot(id,x,y,w,h,fn){btns.push({id,x,y,w,h,fn});return press===id}
+const setFont=(c,z)=>c.font=`${z}px ${F}`;
 function text(c,s,x,y,z,col){c.font=`${z}px ${F}`;c.textAlign='center';c.textBaseline='middle';c.fillStyle=col;c.fillText(s,x,y)}
-function bigBtn(c,id,y,h,o,fn){ // 大按钮：按下去会陷一点
- const w=320,x=(W-w)/2,d=hot(id,x,y,w,h+6,fn)?4:0;
+function bigBtn(c,id,y,h,o,fn,x=40,w=320){ // 大按钮：按下去会陷一点
+ const m=x+w/2,d=hot(id,x,y,w,h+6,fn)?4:0;
  rr(c,x,y+6,w,h,20,o.edge);rr(c,x,y+d,w,h,20,o.bg);
- if(o.sub){text(c,o.s,W/2,y+d+h/2-10,21,o.c);text(c,o.sub,W/2,y+d+h/2+15,14,o.c)}else text(c,o.s,W/2,y+d+h/2,21,o.c);
+ if(o.icon)o.icon(c,m,y+d+h/2-11);
+ if(o.sub){text(c,o.s,m,y+d+h/2-10,21,o.c);text(c,o.sub,m,y+d+h/2+15,14,o.c)}else if(o.icon)text(c,o.s,m,y+d+h-14,14,o.c);else text(c,o.s,m,y+d+h/2,21,o.c);
 }
 const SUN={bg:'#ffd94a',edge:'#c98f12',c:INK},HELL={bg:'#d8362a',edge:'#8a1b14',c:'#fff'},PLAIN={bg:'#fff',edge:'#cbb9a8',c:INK};
 function wrap(c,s,z,w){ // 按宽度折行，\n 强制换行
@@ -620,11 +623,29 @@ function icons(c){
 let page=0;
 const open=i=>testing||i===0||i>=MAIN||!!save.done[i-1]||!!save.done[i]; // 开发版和体验版不锁关，方便试玩
 function arrow(c,id,x,y,s,fn){const d=hot(id,x-24,y-24,48,48,fn)?2:0;el(c,x,y+d,17,17,'#f3e6d8');poly(c,INK,x-s*4,y+d-8,x+s*7,y+d,x-s*4,y+d+8)}
+const cup=(c,x,y)=>{c.strokeStyle='#c98f12';c.lineWidth=3;for(const s of[-1,1]){c.beginPath();oval(c,x+s*10,y-4,5,6);c.stroke()}poly(c,'#ffc72e',x-11,y-13,x+11,y-13,x+7,y+3,x-7,y+3);rr(c,x-2,y+2,4,6,1,'#c98f12');rr(c,x-8,y+7,16,5,2,'#c98f12')};
+const plane=(c,x,y)=>{poly(c,'#2f9e5b',x-15,y-1,x+15,y-13,x+6,y+12,x-2,y+4);poly(c,'#1f7a44',x-2,y+4,x+15,y-13,x-5,y+11)};
+// ---------- 分享 ----------
+function shareCard(){ // 500×400 的分享图：把这一局滚成什么样画上去
+ const v=newCanvas();v.width=500;v.height=400;const c=v.getContext('2d'),e=end;
+ c.fillStyle='#8fdcff';c.fillRect(0,0,500,400);el(c,250,430,420,230,'#7cc458');el(c,250,345,215,48,'#8a5932');el(c,250,345,190,38,'#5a3419');
+ c.save();c.translate(250,250);c.scale(3,3);drawPig(c,{m:e.m,d:S.pig.d},{happy:e.ok,sad:!e.ok,ring:e.ok?null:S.tv});c.restore();
+ label(c,e.ok?'全身滚满泥！':`就差${S.part?S.part[0]:'一点'}！`,250,48,58,'#fff');label(c,e.ok?`${lvName(S.i)}，只用 ${S.t.toFixed(1)} 秒`:`${lvName(S.i)}，滚到 ${e.pc}%`,250,104,30,'#ffd94a');
+ return snapshot(v);
+}
+const TITLES=['我家小猪不肯洗澡，农夫追了一路','躲开农夫，滚满一身泥，你敢来吗','别让农夫把你冲干净！'];
+function shareEnd(){
+ share(end.ok?`${lvName(S.i)}我用 ${S.t.toFixed(1)} 秒滚满全身泥，你要几秒？`:`就差${S.part?S.part[0]:'一点'}没滚到，农夫太坏了！你来试试`,shareCard());
+}
+let sheet=false; // 首页上盖着的排行榜
+const board=require('./board')({INK,SUN,PLAIN,W,save,store,hot,text,rr,el,poly,arrow,bigBtn,drawApple,setFont,width:(c,s,z)=>{setFont(c,z);return c.measureText(s).width},share:t=>share(t),close(){sheet=false}});
 function drawMenu(c){
  const ty=HY+44;c.lineJoin='round';c.font=`80px ${F}`;c.textAlign='center';c.textBaseline='middle';c.strokeStyle='#6b4023';c.lineWidth=12;c.strokeText('小泥猪',W/2,ty);c.fillStyle='#fff';c.fillText('小泥猪',W/2,ty);
  rr(c,W/2-108,ty+52,216,37,18,'#fff');text(c,'躲开农夫，滚满一身泥',W/2,ty+71,19,INK);
  const i=nextLv(),fresh=!save.tries.some(Boolean),gap=8,x0=24,w=W-48,ph=248,y0=H-BOT-ph,tw=(w-20-gap*4)/5,th=70,ch=CH[page],from=page*10,big=page*10>=MAIN;
- bigBtn(c,'go',y0-14-72,66,{...SUN,s:fresh?'开始捣蛋':'继续捣蛋',sub:fresh?'先花半分钟学打滚':save.done[MAIN-1]?'全部通关！再玩一次最后一关':lvName(i)},()=>play(i));
+ bigBtn(c,'go',y0-14-72,66,{...SUN,s:fresh?'开始捣蛋':'继续捣蛋',sub:fresh?'先花半分钟学打滚':save.done[MAIN-1]?'全部通关！再玩一次最后一关':lvName(i)},()=>play(i),rank.enabled?98:24,rank.enabled?204:278);
+ if(rank.enabled)bigBtn(c,'rank',y0-86,66,{...PLAIN,s:'排行榜',icon:cup},()=>{sheet=true;board.open()},24,66);
+ bigBtn(c,'share',y0-86,66,{...PLAIN,s:'分享',icon:plane},()=>share(pick(TITLES)),310,66);
  rr(c,x0,y0,w,ph,22,'#fff');text(c,big?ch.name:`第 ${page+1} 章 ${ch.name}`,W/2,y0+29,22,ch.c);
  if(page>0)arrow(c,'prev',x0+30,y0+29,-1,()=>page--);if(page<CH.length-1)arrow(c,'next',x0+w-30,y0+29,1,()=>page++);
  for(let n=0;n<10;n++){
@@ -645,7 +666,7 @@ function facing(part){let b=-9,m;for(let y=0;y<TAU;y+=.2)for(let t=-1.5;t<=1.5;t
 function finish(ok){
  setMode('end',hush);const i=S.i,L=S.L,v=prog(),pc=ok?100:min(99,v*100|0),nx=ok&&i!==MAIN-1&&i<LV.length-1,skip=!ok&&i<MAIN-1&&save.lost[i]>=2&&!save.done[i];
  if(ok){save.time[i]=save.time[i]?min(save.time[i],S.t):S.t;save.done[i]=1;save.lost[i]=0;save.star[i]=max(save.star[i],S.got)}else save.lost[i]++;
- save.best[i]=max(save.best[i],pc);store();
+ save.best[i]=max(save.best[i],pc);store();if(ok)rank.push(save);
  end={ok,pc,m:ok?upright(1.2):facing(S.tv),apples:ok&&L.apples.length?S.got:-1,
   title:ok?(L.hard?`高手！\n${L.name}被你拿下`:L.tut?'出师了！\n一点粉色都没剩':i===MAIN-1?'全部通关！\n农场归你了':L.boss?`第 ${i/10+1|0} 章通关！\n农夫气哭了`:pick(['捣蛋得逞！','农夫气炸了！','全身都是泥！'])):`就差一点点！\n${S.part[0]}没滚到`,
   line:ok?`用时 ${S.t.toFixed(1)} 秒，捣蛋 ${S.mis} 次`+(L.apples.length&&S.got<3?'\n还有苹果没吃到，可以再来找找':''):L.hard?`第 ${save.tries[i]} 次挑战，最高 ${save.best[i]}%\n技巧：往箭头那边滚，压住后来回蹭`:save.lost[i]>=2?'下一局农夫会慢一点，还多一颗心':'往箭头那边滚，压住后来回蹭',
@@ -663,11 +684,11 @@ function drawEnd(c){
  for(const s of ls){text(c,s,W/2,y+13,17,'#fff');y+=26}
  y+=12;bigBtn(c,'e1',y,58,{...(e.hell?HELL:SUN),s:e.go},()=>play(e.next));y+=76;
  if(e.alt){bigBtn(c,'e3',y,58,{...PLAIN,s:e.alt[0]},e.alt[1]);y+=76}
- bigBtn(c,'e2',y,58,{...PLAIN,s:'回到首页选关'},menu);
+ bigBtn(c,'e2',y,58,{...PLAIN,s:'回首页选关'},menu,40,155);bigBtn(c,'share',y,58,{...PLAIN,s:e.ok?'分享给好友':'喊好友来试试'},shareEnd,205,155);
 }
 let lastI=-1;
 const nextLv=()=>{const n=save.done.findIndex((v,i)=>!v&&i<MAIN);return n<0?MAIN-1:n};
-function play(i){snd.audio();setMode('play',false);reset(i);if(lastI!==i&&!S.L.tut)S.phase='intro';lastI=i;shown=0;save.tries[i]++;store();pig.happy()}
+function play(i){snd.audio();sheet=false;setMode('play',false);reset(i);if(lastI!==i&&!S.L.tut)S.phase='intro';lastI=i;shown=0;save.tries[i]++;store();pig.happy()}
 function menu(){const i=lastI>=0?lastI:nextLv();page=i/10|0;setMode('menu',true);lastI=-1;reset(max(1,min(i,MAIN-1)))}
 
 // ---------- 输入：手指放哪都行，小猪跟着手指的位移走 ----------
@@ -723,7 +744,7 @@ function paint(){
  const c=g,edge=OX>0||OY>0;
  if(edge){c.setTransform(1,0,0,1,0,0);c.fillStyle='#4d9440';c.fillRect(0,0,cv.width,cv.height);c.save();c.beginPath();c.rect(OX*SC,OY*SC,W*SC,H*SC);c.clip()}
  draw();c.setTransform(SC,0,0,SC,OX*SC,OY*SC);c.globalAlpha=1;btns=[];
- if(mode==='menu')drawMenu(c);else if(mode==='end')drawEnd(c);
+ if(mode==='menu'){if(sheet)board.draw(c,H,HY,H-BOT);else drawMenu(c)}else if(mode==='end')drawEnd(c);
  icons(c);if(edge)c.restore();
 }
 let last=0,acc=0,sick=0;
@@ -732,6 +753,6 @@ function frame(){
  if(sick<3)try{sound()}catch(e){sick++;console.warn('声音出错',e)} // 连续出错就只关掉声音，游戏照常
  paint();requestAnimationFrame(frame);
 }
-function start(){snd.setMute(save.mute);fit();menu();bind(input);snd.audio();last=Date.now();requestAnimationFrame(frame)}
+function start(){snd.setMute(save.mute);fit();menu();bind(input);shareMenu(()=>pick(TITLES));snd.audio();last=Date.now();requestAnimationFrame(frame)}
 
 module.exports={start,play,menu,tick,paint,bot,prog,LV,save,get S(){return S},get mode(){return mode},set page(v){page=v},get buttons(){return btns},get field(){return[T,B,H]},set field(v){[T,B,H]=v}};
