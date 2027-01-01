@@ -5,7 +5,7 @@ const PROV=['北京','天津','河北','山西','内蒙古','辽宁','吉林','�
 const A=['爱打滚的','不洗澡的','偷吃的','圆滚滚的','跑得快的','爱唱歌的','没睡醒的','戴草帽的','踩水坑的','笑嘻嘻的','脏兮兮的','躲猫猫的','吃饱了的','不听话的','胆子大的','慢吞吞的'];
 const B=['小花','饭团','土豆','汤圆','泥巴','红薯','团子','南瓜','芋头','包子','豆包','年糕','花卷','布丁','核桃','玉米'];
 const NAMES=A.length*B.length,nick=n=>A[n/B.length|0]+B[n%B.length];
-const on=rank==='on'&&!!cloudEnv,demo=rank==='demo'&&develop;
+const on=(rank==='on'||rank==='dev'&&develop)&&!!cloudEnv,demo=rank==='demo'&&develop;
 const enabled=on||demo;
 
 // 只算闯关关卡的苹果，高手关没有苹果
@@ -33,4 +33,4 @@ function push(save){ // 过关后悄悄上传；失败也没关系，下次打�
 function leave(save){ // 退出排行榜，云端记录一起删掉
  return on?callCloud(cloudEnv,'rank',{act:'leave'}):Promise.resolve();
 }
-module.exports={PROV,NAMES,nick,enabled,demo,score,st,refresh,push,leave};
+module.exports={PROV,NAMES,nick,enabled,demo,develop,score,st,refresh,push,leave};

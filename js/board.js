@@ -1,5 +1,5 @@
 // 排行榜画面：省份榜、本省榜、选省份。数据在 rank.js
-const {PROV,NAMES,nick,demo,score,st,refresh,leave}=require('./rank'),{min,max,rnd}=require('./util');
+const {PROV,NAMES,nick,demo,develop,score,st,refresh,leave}=require('./rank'),{min,max,rnd}=require('./util');
 module.exports=ui=>{ // ui 是 main.js 里画按钮、文字的工具
  const {INK,SUN,PLAIN,W,save,store,hot,text,rr,el,poly,arrow,bigBtn,drawApple,share}=ui;
  let tab=0,page=0,picking=false,busy='';
@@ -40,7 +40,7 @@ module.exports=ui=>{ // ui 是 main.js 里画按钮、文字的工具
   text(c,demo?'示例数据，开通云开发后换成真实排名':tab?'在闯关里吃到的苹果越多，排名越高':'同省小泥猪吃到的苹果加在一起',W/2,y0+70,14,demo?'#d8362a':'#8a6a55');
   const a=y0+86,b=y1-(p?186:132),h=44;
   if(st.state==='loading'||st.state==='idle')text(c,'正在数苹果…',W/2,(a+b)/2,20,'#8a6a55');
-  else if(st.state==='err'){text(c,'网络开小差了',W/2,(a+b)/2-34,20,'#8a6a55');small(c,'retry',W/2-70,(a+b)/2-8,140,'再试一次',()=>refresh(save),SUN)}
+  else if(st.state==='err'){text(c,'网络开小差了',W/2,(a+b)/2-34,20,'#8a6a55');if(develop)text(c,'如果还没上传云函数，请先按说明部署',W/2,(a+b)/2-60,14,'#d8362a');small(c,'retry',W/2-70,(a+b)/2-8,140,'再试一次',()=>refresh(save),SUN)}
   else{
    const list=tab?st.data.top:st.data.regions,per=max(1,(b-a)/h|0),pages=max(1,Math.ceil(list.length/per));page=min(page,pages-1);
    if(!list.length)text(c,'还没有人上榜，你来当第一',W/2,(a+b)/2,19,'#8a6a55');
